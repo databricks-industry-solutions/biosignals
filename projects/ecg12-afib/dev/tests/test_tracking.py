@@ -18,13 +18,15 @@ def fake(monkeypatch):
 
 def test_service_principal_without_a_home_folder(fake):
     """The bundle default for a service principal: its /Users/<application id> folder does not exist,
-    so MLflow alone cannot create the experiment; use_experiment creates the folder first."""
-    home = SP_EXPERIMENT.rpartition("/")[0]
-    assert home not in fake.folders
+    nor the default's mlflow_experiments/biosignals subfolders in it, so MLflow alone cannot create
+    the experiment; use_experiment creates all three folders first."""
+    home = "/".join(SP_EXPERIMENT.split("/")[:3])
+    folders = {home, f"{home}/mlflow_experiments", f"{home}/mlflow_experiments/biosignals"}
+    assert SP_EXPERIMENT.rpartition("/")[0] in folders and not folders & fake.folders
     with pytest.raises(MlflowException, match="Parent directory"):     # what set_experiment alone does
         FakeTracking().set_experiment(SP_EXPERIMENT)
     experiment_id = tracking.use_experiment(fake, SP_EXPERIMENT)
-    assert home in fake.folders and fake.experiments == {SP_EXPERIMENT: experiment_id}
+    assert folders <= fake.folders and fake.experiments == {SP_EXPERIMENT: experiment_id}
     assert fake.active == SP_EXPERIMENT
     # The next run (a redeploy, the other training task, the gate) reuses it: same id, nothing new.
     assert tracking.use_experiment(fake, f" {SP_EXPERIMENT} ") == experiment_id and len(fake.experiments) == 1
@@ -58,7 +60,8 @@ def test_errors_are_not_swallowed(fake):
     with pytest.raises(PermissionError):
         tracking.use_experiment(fake, SP_EXPERIMENT)
     assert fake.active is None and not fake.experiments
-    for bad in ("", "/biosignals-ecg12-afib", "/Users/${workspace.current_user.userName}/biosignals-ecg12-afib"):
+    for bad in ("", "/biosignals-ecg12-afib",
+                "/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib"):
         with pytest.raises(ValueError, match="mlflow_experiment"):
             tracking.use_experiment(fake, bad)
 

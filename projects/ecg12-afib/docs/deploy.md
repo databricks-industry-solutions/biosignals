@@ -14,7 +14,7 @@ without the required ones.
 | `warehouse_id` | **yes** | — | SQL warehouse the dashboard runs on |
 | `schema` | no | `biosignals` | Unity Catalog schema (jobs: `schema_name`; dashboard: `dataset_schema`; app: `ECG_DEMO_REACT_UC_SCHEMA`); `01_` creates it if needed. Letters, digits and underscores only. **One schema per deployment** (below) |
 | `endpoint_prefix` | no | `bio_ecg12` | Prefix of the two serving endpoints, `<endpoint_prefix>_arr` and `<endpoint_prefix>_afib` (letters, digits, `_`, `-`; SETUP job: `endpoint_prefix`; app: `ECG_DEMO_REACT_ENDPOINT_PREFIX`). Endpoint names are workspace-wide: use a value no other deployment in your workspace uses |
-| `mlflow_experiment` | no | `/Users/<deployer>/biosignals-ecg12-afib` | MLflow experiment (absolute workspace path) of every SETUP-job run: training (`02_`, `03_`) and the validation gate (`04_`) (SETUP job: `mlflow_experiment`). Outlives `bundle destroy`; [Where the MLflow runs go](#where-the-mlflow-runs-go) |
+| `mlflow_experiment` | no | `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib` | MLflow experiment (absolute workspace path) of every SETUP-job run: training (`02_`, `03_`) and the validation gate (`04_`) (SETUP job: `mlflow_experiment`). Outlives `bundle destroy`; [Where the MLflow runs go](#where-the-mlflow-runs-go) |
 | `app_name` | no | `ecg12-demo` | Name of the Databricks App (`full` target). Lowercase letters, digits and hyphens, at most 30 characters. Override it if that name is already taken in your workspace (app names are workspace-wide) |
 | `viewer_group` | no | `users` | Group granted `CAN_READ` on the dashboard and `CAN_USE` on the app |
 | `embed_credentials` | no | `true` | `true`: the published dashboard runs every viewer's queries with the deploying identity's credentials (fine for this synthetic data only). **Set `false` if you adapt the project to real data**, and grant the viewers access ([Dashboard](dashboard.md)) |
@@ -141,11 +141,13 @@ at a time: one SETUP run or one person updating these endpoints.
 
 Every MLflow run of the SETUP job (one per training notebook, `02_` and `03_`, and one per gate run,
 `04_`) is logged to **one experiment**, the `mlflow_experiment` variable. Its default,
-`/Users/${workspace.current_user.userName}/biosignals-ecg12-afib`, resolves at deploy to the home
-folder of whoever deploys (a user's email, or a service principal's application id), so it needs
-no edit in any workspace. Before their first run, the notebooks make it the active experiment
-with `common/tracking.py`, which creates what is missing: first the parent folder (the workspace
-`mkdirs` call, which also creates intermediate folders), then the experiment. The folder step is
+`/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib`,
+resolves at deploy to a project subfolder of the home folder of whoever deploys (a user's email,
+or a service principal's application id), so it needs no edit in any workspace and does not
+clutter the top of the home folder. Before their first run, the notebooks make it the active
+experiment with `common/tracking.py`, which creates what is missing: first the parent folder (the
+workspace `mkdirs` call, which also creates the intermediate folders: the home folder,
+`mlflow_experiments` and `biosignals`), then the experiment. The folder step is
 what makes the default work for an identity without a home folder: `mlflow.set_experiment` creates a missing
 experiment but not a missing folder ("Parent directory ... does not exist"), and a service
 principal can have no home folder yet. The helper also creates the experiment itself, because
@@ -312,7 +314,7 @@ step updates in place, and the SETUP job retrains and re-gates both models.
 
 The notebooks also run one at a time from a Git folder (they find `common/` one folder up); type
 the catalog into each notebook's `catalog_name` widget, and into `02_`, `03_` and `04_`'s
-`mlflow_experiment` widget the experiment path (e.g. `/Users/<you>/biosignals-ecg12-afib`).
+`mlflow_experiment` widget the experiment path (e.g. `/Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib`).
 
 ## Cost
 

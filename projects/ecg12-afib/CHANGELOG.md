@@ -5,6 +5,18 @@ Notable changes to the ECG/AFib 12-lead project. Format: [Keep a Changelog](http
 ## [Unreleased]
 
 ### Changed
+- The default MLflow experiment (bundle variable `mlflow_experiment`) moved from the top of the
+  deployer's home folder, `/Users/<deployer>/biosignals-ecg12-afib`, to a project subfolder,
+  `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib`, so deployments do not
+  clutter the home folder. The SETUP job creates the missing folders on its first run, as before.
+  **Upgrading:** an existing deployment that relied on the old default starts a new, empty
+  experiment at the new path on its next SETUP run; its past runs stay in the old experiment. To
+  keep the run history in one experiment, either set `mlflow_experiment` to the old path
+  (`--var`, `deploy.sh --mlflow-experiment` or `variable-overrides.json`), or move the old
+  experiment to the new path in the workspace before that run (a move keeps the experiment's ID
+  and its runs). Checked by the local tests, `bundle validate`, and a SETUP run on Azure that created
+  the experiment at the new default path (its `biosignals/` folder did not exist yet) and logged a
+  training run to it.
 - Training and the validation gate run on serverless AI Runtime environment 6; serving and the DAILY
   job run on serverless environment 6.
 - Models are logged with explicit serving requirements (exact versions) that avoid what blocks

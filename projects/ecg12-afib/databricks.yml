@@ -46,11 +46,12 @@ variables:
     description: >-
       MLflow experiment (an absolute workspace path) that every training and validation run of the
       SETUP job logs to. Not a bundle resource, so it outlives `bundle destroy` and keeps the run
-      history across redeploys; created on the first run, with its folder when that is missing (a
-      service principal may have no home folder yet). The default sits in the deploying identity's
-      home folder, so it is one experiment per deployer, shared by that deployer's targets and
-      schemas (each run names the <catalog>.<schema> it used).
-    default: /Users/${workspace.current_user.userName}/biosignals-ecg12-afib
+      history across redeploys; created on the first run, with its folders when those are missing (a
+      service principal may have no home folder yet). The default sits in the
+      mlflow_experiments/biosignals subfolder of the deploying identity's home folder, so it is one
+      experiment per deployer, shared by that deployer's targets and schemas (each run names the
+      <catalog>.<schema> it used).
+    default: /Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib
   app_name:
     description: >-
       Name of the Databricks App (full target): lowercase letters, digits and hyphens, at most 30

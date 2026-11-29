@@ -70,7 +70,8 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
                               endpoint names are workspace-wide, so use a value no other
                               deployment in the workspace uses
   --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs
-                              (default: /Users/<you>/biosignals-ecg12-afib); outlives bundle destroy
+                              (default: /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib);
+                              outlives bundle destroy
   --app-name NAME             app name (default: ecg12-demo; app names are workspace-wide)
   --viewer-group GROUP        group that may view the dashboard and use the app (default: users)
   --embed-credentials BOOL    true (default, synthetic data only): dashboard viewers query with the

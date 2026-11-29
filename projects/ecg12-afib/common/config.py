@@ -50,9 +50,10 @@ DEPLOYMENT_ID_COL = "deployment_id"
 # --- MLflow experiment (tracking, not the model registry) ---------------------------------
 # Every MLflow run of the SETUP job (02_, 03_ train; 04_ gate) is logged to ONE experiment, the
 # MLFLOW_EXPERIMENT_PARAM job parameter from the bundle's `mlflow_experiment` variable (default
-# /Users/<deployer>/biosignals-ecg12-afib). It is a plain workspace path, not a bundle resource, so
-# it outlives `bundle destroy` and run history accrues across redeploys. tracking.use_experiment
-# creates it on first use, and its parent folder first: an identity may have no home folder yet
+# /Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib). It is a plain workspace
+# path, not a bundle resource, so it outlives `bundle destroy` and run history accrues across
+# redeploys. tracking.use_experiment creates it on first use, and its parent folders first (the
+# workspace mkdirs call creates every missing level): an identity may have no home folder yet
 # (e.g. a service principal), and MLflow does not create a missing parent folder.
 # Without it each notebook would log to its own notebook experiment inside the bundle's folder,
 # which `bundle destroy` deletes. The DAILY job starts no runs, so it does not take the parameter.
@@ -261,7 +262,8 @@ def resolve_deployment_id(value: str | None) -> str:
 
 def resolve_mlflow_experiment(value: str | None) -> str:
     """The ``mlflow_experiment`` parameter, checked: an absolute workspace path inside a folder, such
-    as ``/Users/<user name>/biosignals-ecg12-afib`` (Databricks names experiments by path; the folder
+    as ``/Users/<user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib`` (Databricks names
+    experiments by path; the folder
     is created when missing); empty, not in a folder, or unresolved (a ``{{...}}`` / ``${...}``
     reference) is refused, so a run never falls back to the notebook's own experiment, which
     ``bundle destroy`` deletes."""
@@ -270,7 +272,8 @@ def resolve_mlflow_experiment(value: str | None) -> str:
     if not (value.startswith("/") and folder and name) or "{{" in value or "${" in value:
         raise ValueError(f"{MLFLOW_EXPERIMENT_PARAM}={value!r}: the SETUP job passes the bundle's "
                          "`mlflow_experiment` variable, an absolute workspace path; when running a notebook "
-                         "by hand, type e.g. /Users/<your user name>/biosignals-ecg12-afib into the widget")
+                         "by hand, type e.g. "
+                         "/Users/<your user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib into the widget")
     return value
 
 

@@ -10,7 +10,7 @@ everything to MLflow (all settings and the dataset identity as params; `train_lo
 `val_accuracy` per epoch; `final_val_*` metrics; tags; the pyfunc model with signature and input
 example), and register a new UC model version with the alias **`challenger`**. They never touch
 `champion`. Their runs, and the gate's below, all go to one MLflow experiment, the bundle variable
-`mlflow_experiment` (default `/Users/<deployer>/biosignals-ecg12-afib`), which `bundle destroy`
+`mlflow_experiment` (default `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib`), which `bundle destroy`
 leaves in place, so the run history accrues across redeploys ([Where the MLflow runs
 go](deploy.md#where-the-mlflow-runs-go)).
 

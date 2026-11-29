@@ -92,11 +92,13 @@ def test_bundle_variables_have_no_workspace_defaults():
     assert variables["endpoint_prefix"]["default"] == config.ENDPOINT_PREFIX
     assert "workspace-wide" in variables["endpoint_prefix"]["description"]
     config.endpoint_names(variables["endpoint_prefix"]["default"])          # a valid prefix
-    # One MLflow experiment per deploying identity, in its home folder, named after the bundle; no user
-    # is hardcoded. The folder need not exist (a service principal may have none): the notebooks
-    # create it before the experiment (tracking.use_experiment, test_tracking.py).
+    # One MLflow experiment per deploying identity, in a project subfolder of its home folder, named
+    # after the bundle; no user is hardcoded. The folders need not exist (a service principal may
+    # have no home folder): the notebooks create them before the experiment (tracking.use_experiment,
+    # test_tracking.py).
     experiment = variables["mlflow_experiment"]["default"]
-    assert experiment == f"/Users/${{workspace.current_user.userName}}/{bundle['bundle']['name']}"
+    assert experiment == (f"/Users/${{workspace.current_user.userName}}/mlflow_experiments/biosignals/"
+                          f"{bundle['bundle']['name']}")
     assert experiment.replace("${workspace.current_user.userName}", "<id>") == SP_EXPERIMENT.replace(
         SP_EXPERIMENT.split("/")[2], "<id>")                       # the path the SP tests exercise
     assert "bundle destroy" in variables["mlflow_experiment"]["description"]

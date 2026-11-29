@@ -124,8 +124,9 @@ def pip_pins(line):
 # The catalog the tests pass as the catalog_name parameter (the notebooks' widget has no default).
 TEST_CATALOG = "test_catalog"
 # The mlflow_experiment parameter as the bundle default resolves for a service principal (its user
-# name is its application id) that has no home folder in the workspace yet.
-SP_EXPERIMENT = "/Users/11111111-2222-3333-4444-555555555555/biosignals-ecg12-afib"
+# name is its application id) that has no home folder in the workspace yet, so neither its home
+# folder nor the default's mlflow_experiments/biosignals subfolders exist.
+SP_EXPERIMENT = "/Users/11111111-2222-3333-4444-555555555555/mlflow_experiments/biosignals/biosignals-ecg12-afib"
 
 
 class MlflowException(Exception):

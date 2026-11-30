@@ -30,7 +30,8 @@
 # MAGIC which bundle deployment owns it in the one-row table **`ecg12_afib_deployment`** (first run only).
 # MAGIC The model and table names are fixed, so two deployments in one schema would overwrite each
 # MAGIC other's training data and `champion`: when the schema already belongs to another deployment, this
-# MAGIC task stops with a message asking for another schema, and the rest of the job never runs.
+# MAGIC task stops with a message asking for another schema, and the rest of the job never runs
+# MAGIC (`docs/configuration.md`, One schema per deployment).
 # MAGIC
 # MAGIC **Compute:** standard serverless, environment 6 (the SETUP job names it). Parameters: `catalog_name` (required: the SETUP job passes the
 # MAGIC bundle's `catalog` variable), `schema_name` (default `biosignals`), `deployment_id` (required: the

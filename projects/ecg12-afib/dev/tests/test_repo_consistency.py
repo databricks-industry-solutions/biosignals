@@ -113,7 +113,8 @@ def test_variable_overrides_template_holds_placeholders_for_the_required_variabl
     """variable-overrides.example.json (copied to .databricks/bundle/<target>/variable-overrides.json)
     names bundle variables only, has every required one, and holds only <...> placeholders, so no
     workspace value can be committed in it. It lists no variable with a default: the defaults stay
-    in databricks.yml only (docs/deploy.md, Configuration, shows how to add one)."""
+    in databricks.yml only (docs/configuration.md, Variables in a file instead of command-line flags,
+    shows how to add one)."""
     path = DEMO_ROOT / "variable-overrides.example.json"
     template = json.loads(path.read_text())
     variables = _bundle()["variables"]

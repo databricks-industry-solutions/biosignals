@@ -17,7 +17,8 @@
 # mlflow_experiment). 02_, 03_ and 04_ log their runs to that one experiment.
 # One schema per deployment: 01_ records this deployment (deployment_id) as the schema's owner on the
 # first run and stops, before writing anything, when the schema belongs to another deployment (the
-# model and table names are fixed, so two deployments in one schema would overwrite each other).
+# model and table names are fixed, so two deployments in one schema would overwrite each other;
+# docs/configuration.md, One schema per deployment).
 resources:
   jobs:
     ecg12_afib_setup:

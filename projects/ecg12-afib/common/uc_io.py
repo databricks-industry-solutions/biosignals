@@ -14,7 +14,7 @@
   records this deployment as the owner of its schema in ``ecg12_afib_deployment`` (first run) and
   the first task of SETUP and DAILY stops, before writing anything, when another deployment owns
   it (the model and table names are fixed, so two deployments in one schema would overwrite each
-  other; see ``config.DEPLOYMENT_TABLE``).
+  other; see ``config.DEPLOYMENT_TABLE`` and docs/configuration.md, One schema per deployment).
 
 Every table name these functions put into SQL is checked first (``config.check_uc_name``).
 """
@@ -116,7 +116,7 @@ def check_schema_owner(spark: Any, table: str, deployment_id: str) -> None:
         "model names, so running here could overwrite another deployment's data and move its @champion; "
         "nothing was written. Set the bundle variable `schema` to a schema no other deployment uses (one "
         "schema per deployment) and run again. If the other deployment is gone, delete its objects first, "
-        "this table last (docs/deploy.md, Teardown).")
+        "this table last (docs/teardown.md).")
 
 
 def claim_schema(spark: Any, table: str, deployment_id: str) -> bool:

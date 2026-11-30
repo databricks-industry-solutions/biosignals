@@ -6,7 +6,7 @@
 
 Two Lakeflow jobs (workflows) feed one app and one dashboard. Every table and model sits in your
 Unity Catalog catalog and schema, which belongs to this one deployment (see
-[One schema per deployment](deploy.md#one-schema-per-deployment)).
+[One schema per deployment](configuration.md#one-schema-per-deployment)).
 
 ```mermaid
 %%{init: {'theme':'neutral'}}%%
@@ -41,7 +41,7 @@ the endpoints, so live requests show up in the request-log tables and batch scor
 | Path | What it is |
 |---|---|
 | `databricks.yml` | Bundle `biosignals-ecg12-afib`: variables, targets `no_app` (jobs + dashboard) and `full` (+ the app) |
-| `deploy.sh` | Full install from a laptop (target `full`): build, validate, deploy, SETUP run, permissions, app start, embedding allowlist |
+| `deploy.sh` | Full install from a laptop (target `full`): build, validate, deploy, SETUP run, permissions, app start, embedding allowlist ([What deploy.sh does](#what-deploysh-does)) |
 | `resources/` | `ecg12_afib_setup.job.yml`, `ecg12_afib_daily.job.yml` (the jobs), `ecg12_afib.dashboard.yml` (the dashboard) |
 | `workflow/` | Notebooks `00_`–`08_` (below). Each puts `..` on `sys.path` and imports `common` |
 | `common/` | Shared code, single source of truth: `config.py` (names, `N_LEADS = 12`, aliases, training split + settings, validation thresholds, run date, the catalog/schema name check, the deployment identity, the MLflow experiment path check), `ecg_signal_gen.py` (12-lead generator), `training_data.py` (the persisted training dataset), `training.py` (PyTorch training loop, layer table), `evaluation.py` (metrics, the gate's threshold check, confusion counts, ROC / precision-recall curves, per-class table), `eval_plots.py` (the gate's evaluation figures), `ecg_plots.py` (sample-signal plots), `patient_info.py` (synthetic patient record), `scoring.py` (alias → version, driver-side scoring), `uc_io.py` (re-run-safe Delta writes, Delta versions, the schema-ownership record and check), `tracking.py` (the SETUP job's MLflow experiment, with its folder, made active), `deployment_path.py` (express or container image build, from a served model's build log and the endpoint's events) |
@@ -67,7 +67,11 @@ Every notebook takes `catalog_name` (required: the jobs pass the bundle's `catal
 you run a notebook by hand, type it into the widget) and `schema_name` (default `biosignals`); both
 must be letters, digits and underscores. The DAILY notebooks also take `run_date`. The first task
 of each job (`01_`, `06_`) also takes `deployment_id`, which both jobs pass as
-`<workspace id>:<bundle root path>`; by hand, copy it from `ecg12_afib_deployment`.
+`<workspace id>:<bundle root path>`; by hand, copy it from `ecg12_afib_deployment`. `02_`, `03_` and
+`04_` also take `mlflow_experiment`; by hand, type the experiment path into it (e.g.
+`/Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib`). The notebooks also run one at
+a time from a Git folder: they find `common/` one folder up. Run them by hand in a schema of their
+own ([One schema per deployment](configuration.md#one-schema-per-deployment)).
 
 Run SETUP first (and again to retrain); DAILY needs its champion models. The DAILY job has a paused
 06:00 UTC schedule and one `run_date` job parameter (default `{{job.start_time.iso_date}}`) that
@@ -181,3 +185,115 @@ model). Tested end to end on AWS and on Azure, with both endpoints on the expres
 Cloud the express deployment page still requires `env_pack`, which this project doesn't use, so
 expect the standard path there (not yet tested). More, including what to do when an endpoint falls
 back to the standard path: [Express deployment](express-deployment.md).
+
+## What deploy.sh does
+
+`deploy.sh` is Path 2 in [deploy.md](deploy.md#path-2-everything-including-the-app-from-the-cli): it
+deploys the `full` target from your computer, and stops with an error at the first step that
+fails. Before any step it checks that every flag that takes a value has one (`--catalog` with
+nothing after it, or followed by another flag, stops it with `--catalog needs a value`), and checks
+the values given as flags (`--catalog`, `--schema`, `--warehouse-id`, `--endpoint-prefix`,
+`--mlflow-experiment`, `--embed-credentials`, `--remove-after`) the same way step 3 checks the
+resolved values, so a value the jobs would refuse stops it before the app is built.
+
+1. Checks the prerequisites and that the profile authenticates. If the profile has a
+   `workspace_id` line, it checks that this is the workspace its `host` connects to (otherwise
+   step 6's `bundle summary` fails with `workspace_id ... does not match the connected
+   workspace`; the script runs that same check on an empty bundle and stops with what to change in
+   the profile). Unless `--skip-embed-allowlist` is given, it also checks that it can read the
+   dashboard-embedding settings step 9 changes (a workspace admin setting), so a caller who cannot
+   learns it before anything is built or deployed.
+2. Builds the app (`app/build_from_lockfiles.sh`, see [`app/README.md`](../app/README.md)).
+3. Runs `databricks bundle validate --strict -t full`, which resolves every variable (the flags,
+   then `BUNDLE_VAR_<name>`, then `.databricks/bundle/full/variable-overrides.json`, then the
+   defaults) and fails when `catalog` or `warehouse_id` has no value. It runs after the build: for
+   the `full` target, validate and plan stop with `stat app/.build: no such file or directory`
+   until the build has written it. The script reads every value it uses from that result, so its
+   checks and lookups (the endpoint names, the app name, the catalog and schema) always match what
+   the bundle deploys. It checks those values (catalog and schema: letters, digits and underscores;
+   the warehouse id, the endpoint prefix, the MLflow experiment, `embed_credentials`,
+   `remove_after`) before anything is deployed, so a value from `BUNDLE_VAR_<name>` or the
+   overrides file is checked too. Then `databricks bundle plan -t full` prints what the deploy will
+   add, change or delete. If `plan` fails (for example `lineage mismatch in state files`, when this
+   folder was deployed to another workspace before), the script stops here with a hint to use a
+   fresh clone or delete `.databricks/bundle/full/`.
+4. Runs `databricks bundle deploy -t full`: the jobs, the dashboard and the app, with
+   `viewer_group` granted `CAN_READ` on the dashboard and `CAN_USE` on the app.
+5. Runs the SETUP job and waits for it (`--run-daily` then also runs the DAILY job once).
+6. With `--run-daily`, publishes the dashboard once more (`databricks lakeview publish`, with the
+   dashboard id from `bundle summary`, and the resolved `warehouse_id` and `embed_credentials` sent
+   as one JSON body, so `false` is always sent), so its Ask Genie sees the tables SETUP and DAILY
+   created ([Dashboard](dashboard.md), Ask Genie). It comes right after DAILY, before the app's
+   steps, so a failure in one of those cannot skip it. Without `--run-daily` it prints that command
+   (again at the end) to run once DAILY has run. A failed publish only warns, with the command to
+   run by hand; that command, and the `bundle summary` command it gives for the dashboard id, use
+   the script's own bundle arguments (`--var` included).
+7. Grants the app's service principal `CAN_QUERY` on both endpoints (they exist only after the
+   SETUP job, so they cannot be app resources of the first deploy).
+8. Starts the app (`databricks bundle run ecg12_afib_app`), which deploys the built source with
+   its environment, including the dashboard and DAILY job ids.
+9. Adds the app's domain to the dashboard-embedding allowlist (needs a workspace admin;
+   `--skip-embed-allowlist` skips it and prints the domain an admin must add). It reads the list
+   with its etag (the setting's version) and writes back that list plus the domain with the same
+   etag, so if another admin changes the list in between, the write is refused instead of dropping
+   their entry; the script then reads again and retries, and finally checks the domain is there.
+   **Caveat:** a setting that has never been written has no etag, so two first-ever writes at the
+   same moment can still overwrite each other (the later one wins); if the dashboard does not show
+   in the app, an admin adds the domain by hand (Settings > Security > Embed dashboards).
+
+## Safeguards between deployments
+
+The rule, and the errors you see, are in [One schema per deployment](configuration.md#one-schema-per-deployment).
+This is how the jobs enforce it.
+
+### Who owns the schema
+
+The SETUP job's first task (`01_`) records this deployment as the schema's owner in the one-row
+table `ecg12_afib_deployment`, on its first run. The first task of SETUP and of DAILY (`06_`) then
+checks that table before writing anything and stops when it names another deployment; DAILY also
+stops when no deployment owns the schema yet (run SETUP first). A deployment's identity is the
+`deployment_id` job parameter, `<workspace id>:<bundle root path>`; the root path is the bundle's
+folder in the workspace (`/Workspace/Users/<you>/.bundle/biosignals-ecg12-afib/<target>` in
+development mode).
+
+**Upgrading a deployment made before this check existed:** its schema has no
+`ecg12_afib_deployment` table yet, so after you deploy the new version its next DAILY run stops,
+by design, with "… has no ecg12_afib_deployment table, so no deployment owns it yet: run this
+deployment's SETUP job first". Run the SETUP job once (or re-run `deploy.sh`, whose step 5 runs
+it): its first task records this deployment as the owner, and DAILY runs again from then on. If two
+deployments already share the schema, the first one to run SETUP becomes its owner; move the other
+one to a schema of its own.
+
+**Why a table, not a schema property or tag:** setting a schema property
+(`ALTER SCHEMA … SET DBPROPERTIES`) needs ownership of the schema or `MANAGE` on it, more than the
+`CREATE TABLE` the jobs already need; a workspace tag policy can restrict tag keys and values; and
+the table is only ever created, never replaced, so a second deployment cannot overwrite it.
+
+### Serving endpoints of another deployment
+
+The serving endpoints are the one workspace-wide name, so they come from `endpoint_prefix`.
+**`05_` never takes over another deployment's endpoint:** before updating an existing endpoint of
+the same name it checks what the endpoint serves, and if that is anything but this deployment's
+`<catalog>.<schema>.<model>` the SETUP job stops with "Serving endpoint … already exists and
+serves … Set the bundle variable endpoint_prefix to a unique value", having changed neither
+endpoint. The check is fail-safe: the endpoint's current config must be readable and serve only
+this deployment's model, and a pending config it has must name only that model too. If anything is
+unknown (no current config, a config that lists no served model, a model name the API left out),
+it stops the same way but says it could not tell which model the endpoint serves (missing data is
+not taken for another deployment's endpoint, nor for this one's). It checks both endpoints before
+changing either, and again on the read of the endpoint that its update is sent from. That narrows
+the window between the check and the update but does not close it, so it still assumes one writer
+at a time: one SETUP run or one person updating these endpoints.
+
+## Expiry tag on the serving endpoints
+
+The bundle's `presets.tags` puts the `removeAfter` tag only on bundle resources (here the two
+jobs; see [Expiry tag](configuration.md#expiry-tag-removeafter)). The SETUP job's `05_` creates the
+serving endpoints through the SDK, not the bundle, so the job passes the date to it as the
+parameter `remove_after`, and `05_` tags both endpoints `removeAfter=<date>`. It checks the format
+first and stops, before changing any endpoint, on anything but `YYYY-MM-DD`. With the default empty
+value it adds no tag and leaves one set by an earlier run as it is (delete that one in the
+endpoint's settings, or run SETUP with a new date). If the tag call fails (no permission to tag
+the endpoint, a tag policy refusing the value), `05_` prints a warning with the tag to add by hand
+and goes on, as for its `deployment` tag: the endpoints serve either way, but cleanup automation
+will not see a tag that was not set.

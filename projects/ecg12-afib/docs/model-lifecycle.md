@@ -12,7 +12,8 @@ example), and register a new UC model version with the alias **`challenger`**. T
 `champion`. Their runs, and the gate's below, all go to one MLflow experiment, the bundle variable
 `mlflow_experiment` (default `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib`), which `bundle destroy`
 leaves in place, so the run history accrues across redeploys ([Where the MLflow runs
-go](deploy.md#where-the-mlflow-runs-go)).
+go](configuration.md#where-the-mlflow-runs-go) has the default and how to change it; how it is set up is
+[below](#how-the-mlflow-experiment-is-set-up)).
 
 `04_validate_and_promote` scores each challenger on the **`holdout`** split, which the training
 notebooks never read, at the Delta version the challenger was trained beside, and checks
@@ -77,3 +78,40 @@ thresholds are engineering floors for this data, not clinical criteria. For the 
 evaluation artifacts look near-perfect (an almost diagonal confusion matrix, ROC and
 precision-recall curves in the top corners): they show the evaluation-artifact workflow on clean
 synthetic data, not skill on a hard problem, and every figure says so in its caption.
+
+## How the MLflow experiment is set up
+
+The default and how to change it are in [Where the MLflow runs go](configuration.md#where-the-mlflow-runs-go).
+
+**How it is created.** The default,
+`/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib`,
+resolves at deploy to a project subfolder of the home folder of whoever deploys (a user's email,
+or a service principal's application id), so it does not clutter the top of the home folder.
+Before their first run, the notebooks make it the active experiment with `common/tracking.py`,
+which creates what is missing: first the parent folder (the workspace `mkdirs` call, which also
+creates the intermediate folders: the home folder, `mlflow_experiments` and `biosignals`), then the
+experiment. The folder step is what makes the default work for an identity without a home folder:
+`mlflow.set_experiment` creates a missing experiment but not a missing folder ("Parent directory
+... does not exist"), and a service principal can have no home folder yet. The helper also creates
+the experiment itself, because `02_` and `03_` start in parallel: if both create it at once,
+MLflow's `set_experiment` hands the losing task the experiment without making it active, and that
+task's run would land in its notebook's own experiment. The registered models still go to Unity
+Catalog (`mlflow.set_registry_uri("databricks-uc")`): the experiment holds the runs, Unity Catalog
+the model versions, and each version links back to the run that logged it.
+
+**Why it is not a bundle resource.** `bundle destroy` leaves it, so run history accrues across
+redeploys and a version in Unity Catalog never points at a deleted run. (Without the variable, each
+notebook would log to its own experiment inside the bundle's folder, which `bundle destroy`
+deletes.) The DAILY job starts no runs, so it does not take the variable.
+
+**Telling shared runs apart.** One experiment per deployer, by default: your `no_app` and `full`
+targets, and deployments to different schemas, share it. Their runs stay distinguishable: each
+training run's `model_name` tag is the full `<catalog>.<schema>.<model>` name, and each gate run's
+`<model>.holdout_table` parameter names the `<catalog>.<schema>` it read.
+
+**Why the home folder is the default, not `/Shared`.** The home folder belongs to the identity
+that deploys and runs the jobs, so it normally can create it (unless the workspace's folder
+permissions forbid it) and nobody else's runs land there; it is also where the bundle itself
+deploys (`/Workspace/Users/<you>/.bundle/...`). A `/Shared/...` default would put every deployer's
+runs in one experiment, and whether an identity may create folders in `/Shared` is up to the
+workspace's admins.

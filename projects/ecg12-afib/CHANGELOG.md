@@ -5,6 +5,18 @@ Notable changes to the ECG/AFib 12-lead project. Format: [Keep a Changelog](http
 ## [Unreleased]
 
 ### Changed
+- Docs: the repository's generic workspace-install page (`docs/installation.md`) is removed; the
+  root README and the quickstart link to Path 1 in `docs/deploy.md` instead (now split into Path
+  1a, from the workspace, and Path 1b, from the CLI), which now warns to deploy a given deployment
+  one way only (from the workspace or from the CLI, not both).
+- Docs: `docs/deploy.md` is now a short how-to-deploy page: a table picks Path 1a, 1b or 2, each
+  path has its own heading, and Path 1b sets the variables once with `export BUNDLE_VAR_...`. The
+  details moved, not removed: the bundle variables, the variables file, the expiry tag, one schema
+  per deployment and where the MLflow runs go are in the new `docs/configuration.md`; the teardown
+  steps are in the new `docs/teardown.md`; what `deploy.sh` does step by step, how the schema and
+  endpoint checks work, and the endpoints' expiry tag are in `docs/architecture.md`; how the MLflow
+  experiment is set up is in `docs/model-lifecycle.md`. Links and code comments that named a
+  section of `docs/deploy.md` now name the new page.
 - The default MLflow experiment (bundle variable `mlflow_experiment`) moved from the top of the
   deployer's home folder, `/Users/<deployer>/biosignals-ecg12-afib`, to a project subfolder,
   `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib`, so deployments do not

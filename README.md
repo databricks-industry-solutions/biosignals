@@ -39,17 +39,19 @@ dashboards, its own bundle (`databricks.yml`).
 
 ## Installation Guidelines
 
-Clone this repository into your workspace as a Git folder, set the project's required variables
-in an uncommitted `.databricks/bundle/<target>/variable-overrides.json` file (start from the
-project's `variable-overrides.example.json` if it has one; never in the committed
-`databricks.yml`), open the project's `databricks.yml` in the Asset Bundle Editor, click "Deploy",
-then run its jobs from the Deployments tab. Step-by-step with screenshots:
-[docs/installation.md](docs/installation.md).
-
-Projects with a Databricks App also have a script that builds the app on your laptop and does the
-full install (for example `projects/ecg12-afib/deploy.sh`; step-by-step for macOS and Windows in
-[projects/ecg12-afib/docs/quickstart.md](projects/ecg12-afib/docs/quickstart.md)). Projects create
-billable resources; each README says which, and how to remove them.
+Each project's own docs say how to deploy it. For `ecg12-afib`,
+[docs/deploy.md](projects/ecg12-afib/docs/deploy.md#deploy) has three paths:
+[Path 1a](projects/ecg12-afib/docs/deploy.md#path-1a-jobs-and-dashboard-from-the-workspace)
+deploys the jobs and dashboard from the workspace (clone this repository into the workspace as a Git
+folder, set the required variables in an uncommitted `variable-overrides.json`, deploy from the Asset
+Bundle Editor),
+[Path 1b](projects/ecg12-afib/docs/deploy.md#path-1b-jobs-and-dashboard-from-the-cli) deploys the
+same from the CLI, and
+[Path 2](projects/ecg12-afib/docs/deploy.md#path-2-everything-including-the-app-from-the-cli) deploys
+everything, including the app, with `deploy.sh` from your laptop. Step-by-step for macOS and
+Windows: [projects/ecg12-afib/docs/quickstart.md](projects/ecg12-afib/docs/quickstart.md).
+Deploy a given deployment one way only ([Pick one way to deploy](projects/ecg12-afib/docs/deploy.md#pick-one-way-to-deploy)).
+Projects create billable resources; each README says which, and how to remove them.
 
 ## Contributing
 

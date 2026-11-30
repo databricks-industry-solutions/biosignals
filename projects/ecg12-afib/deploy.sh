@@ -46,7 +46,7 @@
 #      what an admin must add.
 #
 # Re-running is safe: every step updates in place (SETUP retrains and re-gates the models).
-# Remove it as docs/deploy.md, Teardown, describes: check the schema's owner first; `databricks
+# Remove it as docs/teardown.md describes: check the schema's owner first; `databricks
 # bundle destroy -t full ...` removes only the jobs, the dashboard and the app.
 set -euo pipefail
 cd "$(dirname "$0")"

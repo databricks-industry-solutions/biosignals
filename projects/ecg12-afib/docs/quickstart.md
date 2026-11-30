@@ -15,7 +15,7 @@ Tested end to end on AWS and on Azure: both jobs (SETUP and DAILY), the two serv
 embedded). Not yet tested on Google Cloud.
 
 To deploy the jobs and dashboard from the workspace instead, with no local tools, see
-[Installing a project from the Databricks workspace](../../../docs/installation.md).
+[Path 1a in deploy.md](deploy.md#path-1a-jobs-and-dashboard-from-the-workspace).
 
 Repository: https://github.com/databricks-industry-solutions/biosignals (project folder `projects/ecg12-afib`)
 
@@ -203,7 +203,8 @@ your workspace already deployed this demo, use your own schema and endpoint pref
 ## Step 5. Deploy
 
 Run the commands for the option you chose. Keep each command on **one line** (in PowerShell the
-`\` line breaks used on macOS don't work).
+`\` line breaks used on macOS don't work). Once deployed from this terminal, keep deploying it from
+here, not also from the workspace ([Pick one way to deploy](deploy.md#pick-one-way-to-deploy)).
 
 ### Option A: jobs + dashboard
 
@@ -247,7 +248,7 @@ CLIs left out `--embed-credentials=false`). Or open the dashboard in the workspa
 **Publish** (upper right), as the same person. Why, and what we saw in testing: Ask Genie in [the dashboard notes](dashboard.md).
 
 Other settings, all optional, are passed the same way (`--var schema=<name>`, ...); the full list
-is in Configuration in [deploy.md](deploy.md#configuration).
+is in [Configuration](configuration.md).
 
 Instead of `--var` on every command, you can copy the template once and fill it in: copy
 `variable-overrides.example.json` to `.databricks/bundle/no_app/variable-overrides.json`, then
@@ -269,9 +270,9 @@ The bundle commands above then work without the `--var` options (for example
 `databricks bundle deploy -t no_app -p <profile>`); a `--var` you still pass wins over the file.
 Put only variable values in it, never the workspace address, the profile or a password: the
 workspace comes from `-p <profile>`. `deploy.sh` (Option B) deploys the `full` target, so it reads
-`.databricks/bundle/full/variable-overrides.json` instead, and its options win over that file. More in [Variables in a file instead of `--var`](deploy.md#variables-in-a-file-instead-of---var).
+`.databricks/bundle/full/variable-overrides.json` instead, and its options win over that file. More in [Variables in a file instead of command-line flags](configuration.md#variables-in-a-file-instead-of-command-line-flags).
 
-> **Reference:** [bundle variables](https://docs.databricks.com/aws/en/dev-tools/bundles/variables) · [docs/deploy.md, Configuration](deploy.md#configuration)
+> **Reference:** [bundle variables](https://docs.databricks.com/aws/en/dev-tools/bundles/variables) · [docs/configuration.md](configuration.md)
 
 ### Option B: everything, including the app (macOS Terminal or Windows Ubuntu)
 
@@ -372,7 +373,7 @@ sets it back to paused.
 
 ## Step 8. Remove the demo (when you are done)
 
-Follow **Teardown** in `docs/deploy.md`. Its commands are Linux shell commands: run them in the
+Follow [Teardown](teardown.md) (`docs/teardown.md`). Its commands are Linux shell commands: run them in the
 macOS Terminal, or on Windows in the Ubuntu (WSL) window (for Option A too: install WSL and the
 CLI as in step 1, log in as in step 2). It first checks the schema belongs to your deployment, then
 removes the jobs, dashboard and app (`databricks bundle destroy`), and then the endpoints, models
@@ -381,7 +382,7 @@ and tables.
 To stop costs without removing anything: stop the app in **Apps**. The endpoints scale to zero on
 their own when not used.
 
-> **Reference:** [docs/deploy.md, Teardown](deploy.md#teardown)
+> **Reference:** [docs/teardown.md](teardown.md)
 
 ## Step 9. If something goes wrong
 

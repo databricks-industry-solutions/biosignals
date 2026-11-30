@@ -27,7 +27,7 @@
 # MAGIC **One schema per deployment.** As the first task of the DAILY job it first checks, before writing
 # MAGIC anything, that `ecg12_afib_deployment` in the schema names this deployment (the SETUP job records
 # MAGIC it); otherwise it stops, and the DAILY job with it, so this deployment never writes into a schema
-# MAGIC another deployment uses.
+# MAGIC another deployment uses (`docs/configuration.md`, One schema per deployment).
 # MAGIC
 # MAGIC Parameters: `run_date` (`YYYY-MM-DD`, empty = today UTC; the daily job passes its start
 # MAGIC date), `catalog_name`, `schema_name`, `deployment_id` (required: the job passes

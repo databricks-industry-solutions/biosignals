@@ -14,7 +14,7 @@
 #   databricks bundle validate --strict -p <profile> --var catalog=<catalog> --var warehouse_id=<id>
 # (or export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>, or copy
 # variable-overrides.example.json to .databricks/bundle/<target>/variable-overrides.json and fill it
-# in: docs/deploy.md, Variables in a file instead of --var).
+# in: docs/configuration.md, Variables in a file instead of command-line flags).
 bundle:
   name: biosignals-ecg12-afib
 
@@ -31,7 +31,8 @@ variables:
     description: >-
       Unity Catalog schema for the demo's tables, models and inference tables (letters, digits and
       underscores only). One schema per deployment: the names inside it are fixed, so the SETUP job
-      records this deployment as the schema's owner and both jobs stop if another deployment owns it.
+      records this deployment as the schema's owner and both jobs stop if another deployment owns it
+      (docs/configuration.md).
     default: biosignals
   warehouse_id:
     description: REQUIRED. ID of the SQL warehouse the AI/BI dashboard runs its queries on.
@@ -74,7 +75,8 @@ variables:
       Optional expiry date (YYYY-MM-DD) put on both jobs as the tag removeAfter, for workspaces whose
       cleanup automation deletes resources after that date. Empty by default: the jobs then carry
       removeAfter with an empty value, which names no date. The SETUP job also tags both serving
-      endpoints with a set date; the app and the dashboard do not get the tag (docs/deploy.md).
+      endpoints with a set date; the app and the dashboard do not get the tag
+      (docs/configuration.md, Expiry tag).
     default: ""
 
 # Tags for every bundle resource that takes tags (here the two jobs; apps and dashboards take none).

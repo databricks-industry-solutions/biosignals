@@ -208,9 +208,11 @@
 # MAGIC **One schema per deployment.** The model and table names are fixed, so each deployment needs its
 # MAGIC own schema. Both jobs also pass `deployment_id` (`<workspace id>:<bundle root path>`): the SETUP
 # MAGIC job's first task records it as the schema's owner in `ecg12_afib_deployment`, and the first task
-# MAGIC of SETUP and DAILY stops, before writing anything, when the schema belongs to another deployment.
+# MAGIC of SETUP and DAILY stops, before writing anything, when the schema belongs to another deployment
+# MAGIC (`docs/configuration.md`, One schema per deployment).
 # MAGIC
 # MAGIC **Deploy / run (bundle `biosignals-ecg12-afib`):** jobs + dashboard from the workspace bundle
 # MAGIC editor (target `no_app`, the default), or everything including the app with `deploy.sh` from a
 # MAGIC laptop (target `full`). Run the SETUP job first, then the DAILY job. The project's
-# MAGIC `docs/deploy.md` has the variables, both deploy paths, the permissions and the teardown.
+# MAGIC `docs/deploy.md` has the deploy paths and the permissions, `docs/configuration.md` the variables,
+# MAGIC and `docs/teardown.md` the teardown.

@@ -100,11 +100,11 @@ def test_mlflow_experiment_is_required_and_resolved():
     folder, a folder (trailing /) or an unresolved reference is refused, so no run falls back to the
     notebook's own experiment."""
     assert config.MLFLOW_EXPERIMENT_PARAM == "mlflow_experiment"
-    value = "/Users/tester/biosignals-ecg12-afib"
+    value = "/Users/tester/mlflow_experiments/biosignals/biosignals-ecg12-afib"
     assert config.resolve_mlflow_experiment(f"  {value} ") == value
     assert config.resolve_mlflow_experiment("/Shared/ecg12") == "/Shared/ecg12"
     for bad in ("", "  ", None, "biosignals-ecg12-afib", "/biosignals-ecg12-afib", "/Users/tester/", "{{job.id}}",
-                "/Users/${workspace.current_user.userName}/biosignals-ecg12-afib"):
+                "/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib"):
         with pytest.raises(ValueError, match="mlflow_experiment"):
             config.resolve_mlflow_experiment(bad)
 

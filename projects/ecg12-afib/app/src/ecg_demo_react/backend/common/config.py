@@ -9,7 +9,9 @@ Nothing here names a workspace. The Unity Catalog location comes from the bundle
 as the ``catalog_name`` / ``schema_name`` parameters (widgets), and the app reads them from its
 environment (``databricks.yml``). The daily notebooks also take ``run_date``, the first task of
 each job takes ``deployment_id`` (see "One schema per deployment" below), and the notebooks that log
-MLflow runs (02_, 03_, 04_) take ``mlflow_experiment`` (see "MLflow experiment" below).
+MLflow runs (02_, 03_, 04_) take ``mlflow_experiment`` (see "MLflow experiment" below). The
+models' pinned Python packages are ``MODEL_PIP_REQUIREMENTS`` (see "Python packages of the
+models" below).
 
 The demo is a reference pattern, not a fixed pipeline: the catalog/schema, lead count, model
 and table names, training split, training settings and validation thresholds below are the
@@ -48,9 +50,10 @@ DEPLOYMENT_ID_COL = "deployment_id"
 # --- MLflow experiment (tracking, not the model registry) ---------------------------------
 # Every MLflow run of the SETUP job (02_, 03_ train; 04_ gate) is logged to ONE experiment, the
 # MLFLOW_EXPERIMENT_PARAM job parameter from the bundle's `mlflow_experiment` variable (default
-# /Users/<deployer>/biosignals-ecg12-afib). It is a plain workspace path, not a bundle resource, so
-# it outlives `bundle destroy` and run history accrues across redeploys. tracking.use_experiment
-# creates it on first use, and its parent folder first: an identity may have no home folder yet
+# /Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib). It is a plain workspace
+# path, not a bundle resource, so it outlives `bundle destroy` and run history accrues across
+# redeploys. tracking.use_experiment creates it on first use, and its parent folders first (the
+# workspace mkdirs call creates every missing level): an identity may have no home folder yet
 # (e.g. a service principal), and MLflow does not create a missing parent folder.
 # Without it each notebook would log to its own notebook experiment inside the bundle's folder,
 # which `bundle destroy` deletes. The DAILY job starts no runs, so it does not take the parameter.
@@ -69,6 +72,36 @@ AFIB_MODEL_NAME = "bio_ecg12_afib"  # classify (flagged only): [p_not_afib, p_af
 # Their AI Gateway inference tables (enabled by 05_, read by the dashboard's live section) are
 # payload_table_name(model) below: bio_ecg12_arr_payload and bio_ecg12_afib_payload, also in
 # <catalog>.<schema> and also fixed (the dashboard names them as bare tables).
+
+# --- Python packages of the models (logged by 02_ / 03_, loaded by 04_ / 07_ / 08_, served by 05_) ---
+# The pip environment a served model gets, passed to mlflow.pyfunc.log_model as pip_requirements=
+# instead of the list MLflow infers from the notebook session (which also picks up packages the
+# model never imports). Only what the pyfunc needs at serving time, each an exact version equal to
+# the training notebooks' (AI v6: Python 3.12.3, numpy 2.3.4, pandas 2.3.3, torch 2.11.0,
+# cloudpickle 3.1.1, from the AI Runtime environment 6 release notes; mlflow 3.18.0, below): the
+# model classes are pickled there with cloudpickle and must unpickle with the same versions. Plain
+# PyPI pins only, nothing the docs list as preventing Model Serving's express deployment
+# (docs/express-deployment.md): no URL, index, editable or git entries, and no CUDA tag (torch
+# 2.11.0, not the environment's 2.11.0+cu130).
+# The mlflow version is the one every notebook that logs, loads or serves the models runs: MLflow
+# records the serverless environment version with the model, which Model Serving checks for express
+# deployment. It is 3.18.0, newer than either environment ships (the OSV vulnerability database lists
+# security advisories for mlflow 3.13.0 and none for 3.18.0, checked 2026-11-25), so each of those
+# notebooks installs "mlflow-skinny==3.18.0" on a %pip line of its own and restarts Python. That
+# moves only mlflow-skinny up: 3.18.0 accepts the databricks-sdk 0.122.0 and protobuf 6.33.5 both
+# environments ship (it requires >=0.20.0,<1 and >=3.12.0,<8) and changes no other package they
+# ship; on environment 6 it also adds python-multipart, which that environment does not ship. Never
+# downgrade a package an environment ships (dev/tests/test_notebooks.py and test_repo_consistency.py
+# check the %pip lines, which cannot read this file):
+#   02_ / 03_ / 04_ (AI v6 ships mlflow-skinny 3.13.0 and torch 2.11.0): "mlflow-skinny==3.18.0".
+#   05_ (standard environment 6 ships mlflow-skinny 3.12.0): "mlflow-skinny==3.18.0", after the ECG
+#       generator's --no-deps "neurokit2==0.2.12" "PyWavelets==1.4.1" (for its smoke-test ECGs, as
+#       in 01_ / 06_).
+#   07_ / 08_ (standard environment 6, which ships no torch): "mlflow-skinny==3.18.0", then
+#       "torch==2.11.0" on a line of its own from PyTorch's CPU-only index (the CPU build of the same
+#       version; PyPI's is the CUDA build), which add torch and move mlflow-skinny up, and change no
+#       other package the environment ships.
+MODEL_PIP_REQUIREMENTS = ["mlflow==3.18.0", "cloudpickle==3.1.1", "numpy==2.3.4", "pandas==2.3.3", "torch==2.11.0"]
 
 # --- Serving endpoints --------------------------------------------------------------------
 # Endpoint names are workspace-wide, unlike the models and tables, so they are configurable:
@@ -229,7 +262,8 @@ def resolve_deployment_id(value: str | None) -> str:
 
 def resolve_mlflow_experiment(value: str | None) -> str:
     """The ``mlflow_experiment`` parameter, checked: an absolute workspace path inside a folder, such
-    as ``/Users/<user name>/biosignals-ecg12-afib`` (Databricks names experiments by path; the folder
+    as ``/Users/<user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib`` (Databricks names
+    experiments by path; the folder
     is created when missing); empty, not in a folder, or unresolved (a ``{{...}}`` / ``${...}``
     reference) is refused, so a run never falls back to the notebook's own experiment, which
     ``bundle destroy`` deletes."""
@@ -238,7 +272,8 @@ def resolve_mlflow_experiment(value: str | None) -> str:
     if not (value.startswith("/") and folder and name) or "{{" in value or "${" in value:
         raise ValueError(f"{MLFLOW_EXPERIMENT_PARAM}={value!r}: the SETUP job passes the bundle's "
                          "`mlflow_experiment` variable, an absolute workspace path; when running a notebook "
-                         "by hand, type e.g. /Users/<your user name>/biosignals-ecg12-afib into the widget")
+                         "by hand, type e.g. "
+                         "/Users/<your user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib into the widget")
     return value
 
 

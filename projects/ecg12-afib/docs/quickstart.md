@@ -32,9 +32,9 @@ scores one simulated day. Pick a path (the names match [Deploy](deploy.md)):
 
 | Tool | Path | Install page |
 |---|---|---|
-| Databricks CLI 0.286.0 or later | 1b, 2 | [Install the Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) |
-| Git | 1b, 2 | [git-scm.com/downloads](https://git-scm.com/downloads) |
-| jq | 2 | [jqlang.org/download](https://jqlang.org/download/) |
+| Databricks CLI 0.286.0 or later | 1, 2 | [Install the Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) |
+| Git | 1, 2 | [git-scm.com/downloads](https://git-scm.com/downloads) |
+| jq | 2 (optional for 1) | [jqlang.org/download](https://jqlang.org/download/) |
 | Python 3 | 2 | [python.org/downloads](https://www.python.org/downloads/) (often already installed on Linux) |
 | uv | 2 | [uv installation](https://docs.astral.sh/uv/getting-started/installation/) |
 | [apx](https://github.com/databricks-solutions/apx) **0.3.8 exactly** | 2 | the line below |

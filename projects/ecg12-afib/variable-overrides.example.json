@@ -1,4 +1,13 @@
 {
   "catalog": "<catalog>",
-  "warehouse_id": "<warehouse-id>"
+  "warehouse_id": "<warehouse-id>",
+  "suffix": "",
+  "app_suffix": "",
+  "schema": "biosignals${var.suffix}",
+  "endpoint_prefix": "bio_ecg12${var.suffix}",
+  "mlflow_experiment": "/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib${var.suffix}",
+  "app_name": "ecg12-demo${var.app_suffix}",
+  "viewer_group": "users",
+  "embed_credentials": true,
+  "remove_after": ""
 }

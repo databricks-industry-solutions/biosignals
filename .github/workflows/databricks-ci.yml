@@ -2,7 +2,8 @@ name: Validate project bundles
 
 # Pull requests only. For every project under projects/ that the pull request changes, run
 # `databricks bundle validate --strict` on the project's default target, from the project's own
-# folder. It never deploys, runs or destroys anything, and creates nothing in the workspace
+# folder (and, for a project with a variable-overrides.example.json, again with that file as the
+# overrides file). It never deploys, runs or destroys anything, and creates nothing in the workspace
 # (no warehouses, jobs or apps).
 #
 # Workspace credentials come from the repository, never from this file: the repository variable
@@ -142,3 +143,50 @@ jobs:
           )
           echo "databricks bundle validate --strict ${vars[*]}"
           databricks bundle validate --strict "${vars[@]}"
+
+      # A project's variable-overrides.example.json lists every variable: the required ones as <...>
+      # placeholders, every other one at its databricks.yml default, ${var...} references included,
+      # so a copy of it changes nothing but the placeholders. Two comparisons with the real CLI, each
+      # `bundle validate` without an overrides file against `bundle validate` with the template copied
+      # in unedited as the overrides file. Both sides get the placeholder values above as --var, which
+      # win over the file's placeholders:
+      #   1. nothing else given: the values must be the same, so every value in the file, empty ones
+      #      included, is the default;
+      #   2. every variable the file leaves empty (such as a name suffix) given the value _ci on both
+      #      sides: the values must be the same again, which shows the CLI resolves the file's
+      #      ${var...} references as it does in databricks.yml.
+      - name: databricks bundle validate --strict with variable-overrides.example.json (if the project has one)
+        if: steps.credentials.outputs.available == 'true' && hashFiles(format('{0}/variable-overrides.example.json', matrix.project)) != ''
+        working-directory: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          target=$(python - <<'PY'
+          import yaml
+          targets = (yaml.safe_load(open("databricks.yml")) or {}).get("targets") or {}
+          print(next((name for name, spec in targets.items() if (spec or {}).get("default")), next(iter(targets))))
+          PY
+          )
+          example=variable-overrides.example.json
+          overrides=".databricks/bundle/$target/variable-overrides.json"
+          values() { databricks bundle validate --strict -t "$target" -o json "$@" | jq -S '.variables | map_values(.value)'; }
+          mapfile -t vars < <(jq -r 'to_entries[] | select(.value | type == "string" and test("^<[a-z][a-z_-]*>$"))
+            | "--var=\(.key)=ci_validate_\(.key)"' "$example")
+          mapfile -t empty < <(jq -r 'to_entries[] | select(.value == "") | "--var=\(.key)=_ci"' "$example")
+          # compare <what> [--var ...]: the values without the file against with it, both with the placeholder --vars.
+          compare() {
+            local what=$1 defaults from_file
+            shift
+            defaults=$(values "${vars[@]}" "$@")
+            mkdir -p "$(dirname "$overrides")"
+            cp "$example" "$overrides"
+            from_file=$(values "${vars[@]}" "$@")
+            rm "$overrides"
+            if [[ "$defaults" != "$from_file" ]]; then
+              echo "::error title=$example::$PROJECT: $what: the template does not resolve to the databricks.yml defaults"
+              diff <(echo "$defaults") <(echo "$from_file") || true
+              exit 1
+            fi
+            echo "$what: $example resolves to the databricks.yml defaults on target $target"
+          }
+          compare "defaults as they are"
+          compare "the empty variables set to _ci (${empty[*]})" "${empty[@]}"

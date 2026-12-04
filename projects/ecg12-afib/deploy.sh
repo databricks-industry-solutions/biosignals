@@ -19,7 +19,8 @@
 #   3. databricks bundle validate --strict -t full (fails when catalog or warehouse_id has no
 #      value), then the resolved values are read and checked (catalog and schema: letters, digits
 #      and underscores; the warehouse id, the endpoint prefix, the MLflow experiment,
-#      embed_credentials, remove_after), with the same check the flags get before step 1,
+#      embed_credentials, remove_after, the two name suffixes and the app name), with the same
+#      check the flags get before step 1,
 #      then databricks bundle plan -t full (prints what the deploy will add, change or delete; stops
 #      with a hint when the folder's deployment state belongs to another workspace)
 #   4. databricks bundle deploy -t full (creates the jobs, the dashboard and the app; grants the
@@ -55,6 +56,10 @@ usage() {
   cat <<'USAGE'
 Usage: ./deploy.sh -p PROFILE [--catalog CATALOG] [--warehouse-id ID] [options]
 
+A flag that takes a value takes it as the next argument or after '=' (--catalog CATALOG or
+--catalog=CATALOG). Use the '=' form for a value that is also a flag of this script, such as
+--app-suffix=-p.
+
 Required flag:
   -p, --profile PROFILE       Databricks CLI profile of the target workspace (~/.databrickscfg)
 
@@ -64,15 +69,20 @@ a flag wins, then BUNDLE_VAR_<name>, then the file):
   --warehouse-id ID           SQL warehouse for the AI/BI dashboard
 
 Options (bundle variables too, read the same way; otherwise databricks.yml's default):
-  --schema SCHEMA             Unity Catalog schema (default: biosignals); one schema per
+  --suffix _NAME              ends the default schema, endpoint prefix and MLflow experiment, so
+                              this deployment gets names of its own (default: none); '_' then
+                              letters, digits and underscores
+  --app-suffix=-NAME          ends the default app name (default: none); '-' then lowercase
+                              letters, digits and hyphens, app name at most 30 characters
+  --schema SCHEMA             Unity Catalog schema (default: biosignals<suffix>); one schema per
                               deployment: the SETUP job stops if another deployment owns it
-  --endpoint-prefix PREFIX    serving endpoints PREFIX_arr and PREFIX_afib (default: bio_ecg12);
-                              endpoint names are workspace-wide, so use a value no other
-                              deployment in the workspace uses
+  --endpoint-prefix PREFIX    serving endpoints PREFIX_arr and PREFIX_afib (default:
+                              bio_ecg12<suffix>); endpoint names are workspace-wide, so use a
+                              value no other deployment in the workspace uses
   --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs
-                              (default: /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib);
+                              (default: /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib<suffix>);
                               outlives bundle destroy
-  --app-name NAME             app name (default: ecg12-demo; app names are workspace-wide)
+  --app-name NAME             app name (default: ecg12-demo<app-suffix>; app names are workspace-wide)
   --viewer-group GROUP        group that may view the dashboard and use the app (default: users)
   --embed-credentials BOOL    true (default, synthetic data only): dashboard viewers query with the
                               deployer's credentials; false: with their own grants (real data)
@@ -88,13 +98,34 @@ USAGE
 }
 
 PROFILE="" CATALOG="" WAREHOUSE_ID="" SCHEMA="" ENDPOINT_PREFIX="" MLFLOW_EXPERIMENT="" APP_NAME="" VIEWER_GROUP=""
-EMBED_CREDENTIALS="" REMOVE_AFTER="" RUN_DAILY=0 SKIP_ALLOWLIST=0
-# A flag that takes a value takes the next argument, which must be there, not empty and not another
-# flag: otherwise the script stops here, instead of taking the next flag as the value.
+EMBED_CREDENTIALS="" REMOVE_AFTER="" SUFFIX="" APP_SUFFIX="" RUN_DAILY=0 SKIP_ALLOWLIST=0
+# Every flag of this script (the labels of the case below).
+FLAGS=(-p --profile --catalog --warehouse-id --schema --endpoint-prefix --mlflow-experiment --app-name
+  --viewer-group --embed-credentials --remove-after --suffix --app-suffix --run-daily --skip-embed-allowlist
+  -h --help)
+is_flag() { local flag; for flag in "${FLAGS[@]}"; do [[ "$1" != "$flag" ]] || return 0; done; return 1; }
+# A flag that takes a value takes it after '=' (--catalog=<catalog>: INLINE=1, the argument split in
+# two below), which must not be empty, or as the next argument, which must be there, not empty and
+# not another flag: otherwise the script stops here, instead of taking the next flag as the value.
+no_value() { echo "ERROR: $1 needs a value${2:-}" >&2; usage >&2; exit 2; }
 need_value() {
-  [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "ERROR: $1 needs a value" >&2; usage >&2; exit 2; }
+  [[ $# -ge 2 && -n "$2" ]] && [[ $INLINE -eq 1 || "$2" != -* ]] || no_value "$1"
 }
+# --app-suffix's value starts with '-' itself (-<name>), so as the next argument it counts as missing
+# only when it is a flag of this script; such a value takes the '=' form (--app-suffix=-p).
+need_dash_value() {
+  [[ $# -ge 2 && -n "$2" ]] || no_value "$1"
+  [[ $INLINE -eq 1 ]] || ! is_flag "$2" \
+    || no_value "$1" " (it is followed by the flag $2; for the value $2 itself, write $1=$2)"
+}
+# A flag that takes no value refuses one given after '='.
+no_inline() { [[ $INLINE -eq 0 ]] || { echo "ERROR: $1 takes no value" >&2; usage >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
+  INLINE=0
+  if [[ "$1" == --*=* ]]; then
+    INLINE=1
+    set -- "${1%%=*}" "${1#*=}" "${@:2}"
+  fi
   case "$1" in
     -p|--profile) need_value "$@"; PROFILE="$2"; shift 2 ;;
     --catalog) need_value "$@"; CATALOG="$2"; shift 2 ;;
@@ -106,9 +137,11 @@ while [[ $# -gt 0 ]]; do
     --viewer-group) need_value "$@"; VIEWER_GROUP="$2"; shift 2 ;;
     --embed-credentials) need_value "$@"; EMBED_CREDENTIALS="$2"; shift 2 ;;
     --remove-after) need_value "$@"; REMOVE_AFTER="$2"; shift 2 ;;
-    --run-daily) RUN_DAILY=1; shift ;;
-    --skip-embed-allowlist) SKIP_ALLOWLIST=1; shift ;;
-    -h|--help) usage; exit 0 ;;
+    --suffix) need_value "$@"; SUFFIX="$2"; shift 2 ;;
+    --app-suffix) need_dash_value "$@"; APP_SUFFIX="$2"; shift 2 ;;
+    --run-daily) no_inline "$1"; RUN_DAILY=1; shift ;;
+    --skip-embed-allowlist) no_inline "$1"; SKIP_ALLOWLIST=1; shift ;;
+    -h|--help) no_inline "$1"; usage; exit 0 ;;
     *) echo "ERROR: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -127,8 +160,12 @@ fi
 # schema are plain identifiers and the endpoint prefix and MLflow experiment are what the notebooks
 # accept (common/config.py, the notebooks' own checks, which import only the standard library); the
 # warehouse id is letters, digits, '-' and '_' (so a name with spaces or a URL stops here),
-# embed_credentials true or false, and remove_after empty or a date YYYY-MM-DD. Prints "ERROR: invalid <name>: ..." for each bad value and fails. With --flags
-# first, an empty value means "not given as a flag" and is not checked. It runs twice: here on the
+# embed_credentials true or false, remove_after empty or a date YYYY-MM-DD, suffix empty or '_' then
+# letters, digits and underscores (it ends the schema and the endpoint prefix), app_suffix empty or '-'
+# then lowercase letters, digits and hyphens, and the app name lowercase letters, digits and hyphens,
+# at most 30 characters (the Apps limit, which a long app_suffix can take the default name over).
+# Prints "ERROR: invalid <name>: ..." for each bad value and fails. With --flags first, an empty
+# value means "not given as a flag" and is not checked. It runs twice: here on the
 # flags, before any command (so a bad value stops the script before the app is built), and in step
 # 3 on the values the bundle resolved (from a flag, BUNDLE_VAR_<name>, the overrides file or a default).
 check_values() {
@@ -166,6 +203,9 @@ CHECKS = {
     "warehouse_id": matches(r"[A-Za-z0-9_-]+", "a SQL warehouse id (letters, digits, '-' and '_'; the id, not the name)"),
     "embed_credentials": one_of("true", "false"),
     "remove_after": matches(r"([0-9]{4}-[0-9]{2}-[0-9]{2})?", "a date YYYY-MM-DD, or nothing"),
+    "suffix": matches(r"(_[A-Za-z0-9_]+)?", "nothing, or '_' then letters, digits and underscores"),
+    "app_suffix": matches(r"(-[a-z0-9-]+)?", "nothing, or '-' then lowercase letters, digits and hyphens"),
+    "app_name": matches(r"[a-z0-9-]{1,30}", "an app name of lowercase letters, digits and hyphens, at most 30 characters"),
 }
 args = sys.argv[1:]
 flags_only = args[:1] == ["--flags"]
@@ -182,7 +222,8 @@ PY
 }
 command -v python3 >/dev/null || { echo "ERROR: 'python3' is not on PATH (see docs/deploy.md, Path 2 prerequisites)." >&2; exit 2; }
 check_values --flags "catalog=$CATALOG" "schema=$SCHEMA" "warehouse_id=$WAREHOUSE_ID" "endpoint_prefix=$ENDPOINT_PREFIX" \
-  "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" || exit 2
+  "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" \
+  "suffix=$SUFFIX" "app_suffix=$APP_SUFFIX" "app_name=$APP_NAME" || exit 2
 
 # Every bundle command gets the same target, profile and flags (as --var). A variable without a
 # flag comes from BUNDLE_VAR_<name>, .databricks/bundle/full/variable-overrides.json or its default;
@@ -197,6 +238,8 @@ BUNDLE=(-t full -p "$PROFILE")
 [[ -z "$VIEWER_GROUP" ]] || BUNDLE+=(--var "viewer_group=$VIEWER_GROUP")
 [[ -z "$EMBED_CREDENTIALS" ]] || BUNDLE+=(--var "embed_credentials=$EMBED_CREDENTIALS")
 [[ -z "$REMOVE_AFTER" ]] || BUNDLE+=(--var "remove_after=$REMOVE_AFTER")
+[[ -z "$SUFFIX" ]] || BUNDLE+=(--var "suffix=$SUFFIX")
+[[ -z "$APP_SUFFIX" ]] || BUNDLE+=(--var "app_suffix=$APP_SUFFIX")
 
 # ---------------------------------------------------------------------------------------------
 step "1/9 prerequisites"
@@ -299,12 +342,15 @@ APP_NAME=$(resolved_var app_name)
 EMBED_CREDENTIALS=$(resolved_var embed_credentials)
 WAREHOUSE_ID=$(resolved_var warehouse_id)
 REMOVE_AFTER=$(resolved_var remove_after)
+SUFFIX=$(resolved_var suffix)
+APP_SUFFIX=$(resolved_var app_suffix)
 echo "catalog.schema: $CATALOG.$SCHEMA; app: $APP_NAME; MLflow experiment: $MLFLOW_EXPERIMENT"
 # The resolved values, with the same check as the flags above (check_values), so a value from
 # BUNDLE_VAR_<name> or the overrides file that the jobs would refuse stops here, before anything
 # is deployed.
 check_values "catalog=$CATALOG" "schema=$SCHEMA" "warehouse_id=$WAREHOUSE_ID" "endpoint_prefix=$ENDPOINT_PREFIX" \
-  "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" || exit 1
+  "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" \
+  "suffix=$SUFFIX" "app_suffix=$APP_SUFFIX" "app_name=$APP_NAME" || exit 1
 # Endpoint names from the single source of truth, common/config.py: <prefix>_arr / <prefix>_afib.
 endpoints=$(python3 -c 'import sys; sys.path.insert(0, "."); from common import config
 print(*config.endpoint_names(sys.argv[1]))' "$ENDPOINT_PREFIX")

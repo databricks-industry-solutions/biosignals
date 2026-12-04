@@ -68,17 +68,18 @@ def test_dev_folder_is_never_deployed():
 
 def test_bundle_variables_have_no_workspace_defaults():
     """The catalog and warehouse are required (no default); the schema defaults to config.SCHEMA;
-    the app name is the generic ecg12-demo; no target names a host or profile."""
+    the app name is the generic ecg12-demo; no target names a host or profile. (Each named default
+    ends with the empty suffix or app_suffix: test_suffixes_end_the_default_names.)"""
     bundle = _bundle()
     assert bundle["bundle"]["name"] == "biosignals-ecg12-afib"
     variables = bundle["variables"]
-    assert set(variables) == {"catalog", "schema", "warehouse_id", "endpoint_prefix", "mlflow_experiment",
-                              "app_name", "viewer_group", "embed_credentials", "remove_after"}
+    assert set(variables) == {"catalog", "suffix", "app_suffix", "schema", "warehouse_id", "endpoint_prefix",
+                              "mlflow_experiment", "app_name", "viewer_group", "embed_credentials", "remove_after"}
     for required in ("catalog", "warehouse_id"):
         assert not {"default", "lookup"} & set(variables[required]), required
         assert variables[required]["description"].startswith("REQUIRED."), required
-    assert variables["schema"]["default"] == config.SCHEMA == "biosignals"
-    app_name = variables["app_name"]["default"]
+    assert _resolved_default("schema") == config.SCHEMA == "biosignals"
+    app_name = _resolved_default("app_name")
     assert app_name == "ecg12-demo"
     assert APP_NAME_PATTERN.fullmatch(app_name) and len(app_name) <= APP_NAME_MAX
     assert "workspace-wide" in variables["app_name"]["description"]
@@ -89,14 +90,14 @@ def test_bundle_variables_have_no_workspace_defaults():
     # One schema per deployment: the schema's description says so.
     assert "One schema per deployment" in variables["schema"]["description"]
     # Workspace-wide endpoint names: one prefix, default = config's (the app and 05_ fall back to it).
-    assert variables["endpoint_prefix"]["default"] == config.ENDPOINT_PREFIX
+    assert _resolved_default("endpoint_prefix") == config.ENDPOINT_PREFIX
     assert "workspace-wide" in variables["endpoint_prefix"]["description"]
-    config.endpoint_names(variables["endpoint_prefix"]["default"])          # a valid prefix
+    config.endpoint_names(_resolved_default("endpoint_prefix"))             # a valid prefix
     # One MLflow experiment per deploying identity, in a project subfolder of its home folder, named
     # after the bundle; no user is hardcoded. The folders need not exist (a service principal may
     # have no home folder): the notebooks create them before the experiment (tracking.use_experiment,
     # test_tracking.py).
-    experiment = variables["mlflow_experiment"]["default"]
+    experiment = _resolved_default("mlflow_experiment")
     assert experiment == (f"/Users/${{workspace.current_user.userName}}/mlflow_experiments/biosignals/"
                           f"{bundle['bundle']['name']}")
     assert experiment.replace("${workspace.current_user.userName}", "<id>") == SP_EXPERIMENT.replace(
@@ -109,21 +110,66 @@ def test_bundle_variables_have_no_workspace_defaults():
     assert "workspace" not in bundle
 
 
-def test_variable_overrides_template_holds_placeholders_for_the_required_variables():
-    """variable-overrides.example.json (copied to .databricks/bundle/<target>/variable-overrides.json)
-    names bundle variables only, has every required one, and holds only <...> placeholders, so no
-    workspace value can be committed in it. It lists no variable with a default: the defaults stay
-    in databricks.yml only (docs/configuration.md, Variables in a file instead of command-line flags,
-    shows how to add one)."""
-    path = DEMO_ROOT / "variable-overrides.example.json"
-    template = json.loads(path.read_text())
+# The names `suffix` ends (its value added to their default) and the one `app_suffix` ends.
+SUFFIXED = {"schema": "suffix", "endpoint_prefix": "suffix", "mlflow_experiment": "suffix", "app_name": "app_suffix"}
+
+
+def _resolved_default(name, **given):
+    """databricks.yml's default of variable `name`, its ${var.<other>} references filled in from
+    `given` or, for those not given, their own defaults (as the CLI resolves them)."""
     variables = _bundle()["variables"]
-    required = {name for name, variable in variables.items() if "default" not in variable}
-    assert required == {"catalog", "warehouse_id"}
-    assert set(template) <= set(variables), set(template) - set(variables)
-    assert required <= set(template) and not {name for name in template if "default" in variables[name]}
-    assert all(isinstance(value, str) and re.fullmatch(r"<[a-z][a-z_-]*>", value) for value in template.values()), template
-    assert path in _project_files()                    # the leak check below reads it too
+    value = given.get(name, variables[name]["default"])
+    return re.sub(r"\$\{var\.(\w+)\}", lambda m: _resolved_default(m.group(1), **given), value)
+
+
+def test_suffixes_end_the_default_names():
+    """suffix (for the schema, the endpoint prefix and the MLflow experiment) and app_suffix (for the
+    app name) are optional, empty by default: each of those defaults is its old name followed by the
+    suffix, so an empty suffix keeps every name as it was, and a value given to the variable itself
+    keeps that value. Two suffixes, because a schema name takes no '-' and an app name no '_'."""
+    variables = _bundle()["variables"]
+    assert variables["suffix"]["default"] == variables["app_suffix"]["default"] == ""
+    for name, suffix in SUFFIXED.items():
+        assert variables[name]["default"].endswith(f"${{var.{suffix}}}"), name
+        assert variables[name]["default"].count("${var.") == 1, name
+        assert suffix in variables[name]["description"], name
+    for name, variable in variables.items():                 # nothing else depends on another variable
+        assert name in SUFFIXED or "${var." not in str(variable.get("default", "")), name
+    assert {name: _resolved_default(name, suffix="_test", app_suffix="-test") for name in SUFFIXED} == {
+        "schema": "biosignals_test", "endpoint_prefix": "bio_ecg12_test", "app_name": "ecg12-demo-test",
+        "mlflow_experiment": "/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/"
+                             "biosignals-ecg12-afib_test"}
+    assert _resolved_default("schema", suffix="_v2", schema="other") == "other"
+    assert _resolved_default("app_name", app_suffix="-v2", app_name="other-app") == "other-app"
+    config.check_identifier(_resolved_default("schema", suffix="_v2"), "schema")
+    assert config.endpoint_names(_resolved_default("endpoint_prefix", suffix="_v2")) == ("bio_ecg12_v2_arr", "bio_ecg12_v2_afib")
+    config.resolve_mlflow_experiment(_resolved_default("mlflow_experiment", suffix="_v2").replace(
+        "${workspace.current_user.userName}", "someone@example.org"))
+    assert APP_NAME_PATTERN.fullmatch(_resolved_default("app_name", app_suffix="-v2"))
+
+
+OVERRIDES_TEMPLATE = DEMO_ROOT / "variable-overrides.example.json"
+PLACEHOLDER = re.compile(r"<[a-z][a-z_-]*>")
+
+
+def test_variable_overrides_template_lists_every_variable_at_its_default():
+    """variable-overrides.example.json (copied to .databricks/bundle/<target>/variable-overrides.json)
+    lists every bundle variable: the required ones first, as <...> placeholders, then every other one
+    in databricks.yml's order at exactly its default (${var.suffix} and ${...} references included,
+    which the CLI resolves in this file too). A copy changes nothing but the two placeholders, setting
+    suffix in it still ends the names, and no workspace value can be committed in it. (The CLI reads
+    the file as plain JSON, so it can carry no comments.)"""
+    template = json.loads(OVERRIDES_TEMPLATE.read_text())
+    variables = _bundle()["variables"]
+    required = [name for name, variable in variables.items() if "default" not in variable]
+    assert required == ["catalog", "warehouse_id"]
+    assert list(template) == required + [name for name in variables if name not in required]
+    for name in required:
+        assert isinstance(template[name], str) and PLACEHOLDER.fullmatch(template[name]), name
+    for name in variables.keys() - set(required):
+        default = variables[name]["default"]
+        assert template[name] == default and type(template[name]) is type(default), name
+    assert OVERRIDES_TEMPLATE in _project_files()       # the leak check below reads it too
     assert ".databricks/" in (DEMO_ROOT.parent.parent / ".gitignore").read_text().splitlines()   # the copy is never committed
 
 
@@ -237,6 +283,7 @@ def test_deploy_script_is_valid_bash_and_reads_endpoint_names_from_config():
     assert "--arg etag" in step9 and "{etag: $etag}" in step9 and "attempt" in step9
     assert '--var "embed_credentials=$EMBED_CREDENTIALS"' in script
     assert '--var "mlflow_experiment=$MLFLOW_EXPERIMENT"' in script
+    assert '--var "suffix=$SUFFIX"' in script and '--var "app_suffix=$APP_SUFFIX"' in script
     for step in ("bundle validate --strict", "bundle plan", "bundle deploy", "bundle run ecg12_afib_setup",
                  "serving-endpoints update-permissions", "CAN_QUERY", "bundle run ecg12_afib_app",
                  "aibi-dashboard-embedding-approved-domains"):
@@ -247,7 +294,8 @@ def test_deploy_script_is_valid_bash_and_reads_endpoint_names_from_config():
     # before the plan, all bundle commands with the same arguments and before the deploy. A failed
     # validate or plan prints its hint, then the step's ERR summary.
     values = ('"catalog=$CATALOG" "schema=$SCHEMA" "warehouse_id=$WAREHOUSE_ID" "endpoint_prefix=$ENDPOINT_PREFIX" \\\n'
-              '  "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER"')
+              '  "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" \\\n'
+              '  "suffix=$SUFFIX" "app_suffix=$APP_SUFFIX" "app_name=$APP_NAME"')
     before_step1 = script[:script.index('step "1/9')]
     assert script.count("check_values() {") == 1 and script.count("check_values ") == 2
     assert f"check_values --flags {values} || exit 2" in before_step1
@@ -269,7 +317,8 @@ def test_deploy_script_is_valid_bash_and_reads_endpoint_names_from_config():
 # The values deploy.sh reads back from `bundle validate -o json` (shell variable -> bundle variable).
 RESOLVED_VARS = {"CATALOG": "catalog", "SCHEMA": "schema", "WAREHOUSE_ID": "warehouse_id", "ENDPOINT_PREFIX": "endpoint_prefix",
                  "MLFLOW_EXPERIMENT": "mlflow_experiment", "APP_NAME": "app_name",
-                 "EMBED_CREDENTIALS": "embed_credentials", "REMOVE_AFTER": "remove_after"}
+                 "EMBED_CREDENTIALS": "embed_credentials", "REMOVE_AFTER": "remove_after",
+                 "SUFFIX": "suffix", "APP_SUFFIX": "app_suffix"}
 # Printed by deploy.sh when `databricks bundle plan` fails (for example "lineage mismatch in state
 # files": the folder's deployment state belongs to another workspace).
 PLAN_HINT = ("If you deployed this folder to another workspace before, use a fresh clone or delete "
@@ -277,7 +326,8 @@ PLAN_HINT = ("If you deployed this folder to another workspace before, use a fre
 # A stand-in for the Databricks CLI, so deploy.sh runs end to end without a workspace. It logs every
 # call, reports version FAKE_CLI_VERSION (default 0.286.0), and resolves the bundle variables as
 # the CLI does: --var, then BUNDLE_VAR_<name>, then the variable-overrides file (FAKE_OVERRIDES, the
-# file's JSON), then databricks.yml's defaults (FAKE_DEFAULTS); `bundle validate` fails on a required variable with no value, and writes
+# file's JSON), then databricks.yml's defaults (FAKE_DEFAULTS), with ${var.<name>} references in any of
+# them filled in from the other values; `bundle validate` fails on a required variable with no value, and writes
 # FAKE_VALIDATE_WARNING to stderr when set. `bundle plan` fails when PLAN_FAILS=1; `apps get` /
 # `serving-endpoints get` answer for any name; `bundle summary` names the deployed dashboard
 # FAKE_DASHBOARD_ID (none when it is empty) and fails when SUMMARY_FAILS=1, or, as the CLI's own
@@ -287,7 +337,7 @@ PLAN_HINT = ("If you deployed this folder to another workspace before, use a fre
 # `apps get` names the service principal FAKE_APP_SP (default sp-1).
 # The app build stand-in logs "app build" to the same log.
 STUB_DATABRICKS = r"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 args = sys.argv[1:]
 with open(os.environ["DATABRICKS_LOG"], "a") as log:
     log.write(" ".join(args) + "\n")
@@ -307,8 +357,11 @@ elif args[:2] == ["bundle", "validate"]:
     for name in json.loads(os.environ["FAKE_DEFAULTS"]):
         if name not in values:
             sys.exit(f"Error: no value assigned to required variable {name}.")
-    values = {k: v.replace("${workspace.current_user.userName}", "someone@example.org") if isinstance(v, str) else v
-              for k, v in values.items()}
+    def resolve(v):
+        while isinstance(v, str) and "${var." in v:
+            v = re.sub(r"\$\{var\.(\w+)\}", lambda m: str(values[m.group(1)]), v)
+        return v.replace("${workspace.current_user.userName}", "someone@example.org") if isinstance(v, str) else v
+    values = {k: resolve(v) for k, v in values.items()}
     out({"variables": {k: {"value": v} for k, v in values.items()}}) if "json" in args else print("Validation OK!")
 elif args[:2] == ["bundle", "plan"]:
     if os.environ.get("PLAN_FAILS") == "1":
@@ -340,10 +393,11 @@ STUB_APX = '#!/usr/bin/env bash\n[[ "$1" == bun ]] && echo 1.0.0 || echo "apx 0.
 STUB_UV = '#!/usr/bin/env bash\necho "uv 0.0.0"\n'
 
 
-def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=None):
+def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=None, profile=("-p", "prof")):
     """deploy.sh on a copy of itself and common/, with stand-ins for the CLI, apx, uv and the app
-    build; --skip-embed-allowlist, so it makes no settings call. `env` adds environment variables
-    (BUNDLE_VAR_<name>, FAKE_VALIDATE_WARNING). Returns (result, CLI calls and "app build"))."""
+    build; `profile` (the profile flag, -p prof) first, then --skip-embed-allowlist, so it makes no
+    settings call. `env` adds environment variables (BUNDLE_VAR_<name>, FAKE_VALIDATE_WARNING).
+    Returns (result, CLI calls and "app build"))."""
     root, bin_dir = tmp_path / "project", tmp_path / "bin"
     shutil.copytree(DEMO_ROOT / "common", root / "common", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(DEMO_ROOT / "deploy.sh", root / "deploy.sh")
@@ -358,7 +412,7 @@ def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=N
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin:{Path(shutil.which('jq')).parent}:{Path(sys.executable).parent}",
            "HOME": str(tmp_path), "DATABRICKS_LOG": str(log), "PLAN_FAILS": "1" if plan_fails else "0",
            "FAKE_DEFAULTS": json.dumps(defaults), "FAKE_OVERRIDES": json.dumps(overrides or {}), **(env or {})}
-    result = subprocess.run(["bash", str(root / "deploy.sh"), "-p", "prof", "--skip-embed-allowlist", *flags],
+    result = subprocess.run(["bash", str(root / "deploy.sh"), *profile, "--skip-embed-allowlist", *flags],
                             capture_output=True, text=True, env=env, timeout=60, check=False)
     return result, log.read_text().splitlines()
 
@@ -474,6 +528,46 @@ def test_deploy_script_uses_the_bundles_resolved_values(tmp_path):
                                        env={"BUNDLE_VAR_app_name": "env-app"})
     assert result.returncode == 0, result.stderr
     assert "apps get flag-app -p prof -o json" in calls and not [c for c in calls if "env-app" in c]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+def test_deploy_script_suffix_flags_give_the_deployment_names_of_its_own(tmp_path):
+    """--suffix and --app-suffix are passed as --var, and every name the script uses comes from the
+    resolved values: the schema, the endpoints it grants, the app it reads. A name given itself
+    (here --schema) keeps that value; the suffixes from the overrides file work the same way; an app
+    suffix that takes the resolved app name over 30 characters stops the script before the plan."""
+    result, calls = _run_deploy_script(tmp_path / "flags", "--catalog", "cat", "--warehouse-id", "wh",
+                                       "--suffix", "_test", "--app-suffix", "-test")
+    assert result.returncode == 0, result.stderr
+    assert ("bundle validate --strict -o json -t full -p prof --var catalog=cat --var warehouse_id=wh"
+            " --var suffix=_test --var app_suffix=-test") in calls
+    assert ("catalog.schema: cat.biosignals_test; app: ecg12-demo-test; MLflow experiment: "
+            "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib_test") in result.stdout
+    assert {"serving-endpoints get bio_ecg12_test_arr -p prof -o json",
+            "serving-endpoints get bio_ecg12_test_afib -p prof -o json", "apps get ecg12-demo-test -p prof -o json"} <= set(calls)
+
+    result, calls = _run_deploy_script(tmp_path / "own-schema", "--catalog", "cat", "--warehouse-id", "wh",
+                                       "--suffix", "_test", "--schema", "other")
+    assert result.returncode == 0, result.stderr
+    assert "catalog.schema: cat.other; app: ecg12-demo;" in result.stdout
+    assert "serving-endpoints get bio_ecg12_test_arr -p prof -o json" in calls
+
+    overrides = {"catalog": "cat", "warehouse_id": "wh", "suffix": "_v2", "app_suffix": "-v2"}
+    result, calls = _run_deploy_script(tmp_path / "file", overrides=overrides)
+    assert result.returncode == 0, result.stderr
+    assert "catalog.schema: cat.biosignals_v2; app: ecg12-demo-v2;" in result.stdout
+    assert "serving-endpoints get bio_ecg12_v2_afib -p prof -o json" in calls
+
+    result, calls = _run_deploy_script(tmp_path / "long", "--catalog", "cat", "--warehouse-id", "wh",
+                                       "--app-suffix", "-" + "x" * 20)
+    assert result.returncode == 1, result.stderr
+    assert f"ERROR: invalid app_name: app_name='ecg12-demo-{'x' * 20}'" in result.stderr
+    assert "at most 30 characters" in result.stderr
+    assert not [c for c in calls if c.startswith(("bundle plan", "bundle deploy"))]
+
+    result, calls = _run_deploy_script(tmp_path / "bad-file", overrides={**overrides, "suffix": "-v2"})
+    assert result.returncode == 1 and "ERROR: invalid suffix: suffix='-v2'" in result.stderr, result.stderr
+    assert not [c for c in calls if c.startswith(("bundle plan", "bundle deploy"))]
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
@@ -647,7 +741,10 @@ def test_deploy_script_checks_the_resolved_values_before_deploying(tmp_path):
 @pytest.mark.parametrize("flag, value, variable", [
     ("--catalog", "bad-cat", "catalog"), ("--schema", "my-schema", "schema"),
     ("--warehouse-id", "my warehouse", "warehouse_id"), ("--endpoint-prefix", "bad prefix", "endpoint_prefix"),
-    ("--mlflow-experiment", "biosignals-ecg12-afib", "mlflow_experiment")])
+    ("--mlflow-experiment", "biosignals-ecg12-afib", "mlflow_experiment"),
+    ("--suffix", "test", "suffix"), ("--suffix", "_bad-name", "suffix"), ("--suffix", "_", "suffix"),
+    ("--app-suffix", "-Test", "app_suffix"), ("--app-suffix", "-bad_name", "app_suffix"),
+    ("--app-name", "Bad_App", "app_name"), ("--app-name", "a" * 31, "app_name")])
 def test_deploy_script_checks_the_flags_before_building_the_app(tmp_path, flag, value, variable):
     """A flag value the jobs or the bundle would refuse stops the script in its argument check, with
     the same message the check on the resolved values gives (one check for both), before step 1's
@@ -660,16 +757,88 @@ def test_deploy_script_checks_the_flags_before_building_the_app(tmp_path, flag, 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
 @pytest.mark.parametrize("flags, flag", [(("--catalog",), "--catalog"), (("--catalog", "--warehouse-id", "wh"), "--catalog"),
-                                         (("--warehouse-id", "wh", "--app-name"), "--app-name"), (("-p",), "-p")],
-                         ids=["last-flag", "followed-by-a-flag", "last-of-several", "profile"])
+                                         (("--warehouse-id", "wh", "--app-name"), "--app-name"), (("-p",), "-p"),
+                                         (("--app-suffix",), "--app-suffix"), (("--app-suffix", "--catalog", "c"), "--app-suffix"),
+                                         (("--app-suffix", "-p", "prof"), "--app-suffix"), (("--suffix", "-test"), "--suffix"),
+                                         (("--catalog", "--schema", "x"), "--catalog"), (("--catalog=",), "--catalog"),
+                                         (("--app-suffix=",), "--app-suffix")],
+                         ids=["last-flag", "followed-by-a-flag", "last-of-several", "profile", "app-suffix-last",
+                              "app-suffix-followed-by-a-flag", "app-suffix-followed-by-the-profile", "suffix-with-a-hyphen",
+                              "followed-by-a-flag-with-a-value", "empty-after-equals", "app-suffix-empty-after-equals"])
 def test_deploy_script_stops_on_a_flag_with_no_value(tmp_path, flags, flag):
-    """A flag that takes a value, given none (it is last, or the next argument is another flag),
-    stops the script in its argument check with the flag's name, instead of taking the next flag as
-    its value or stopping with no message."""
+    """A flag that takes a value, given none (it is last, the next argument is another flag, or
+    nothing follows its '='), stops the script in its argument check with the flag's name, instead of
+    taking the next flag as its value or stopping with no message. --app-suffix followed by one of the
+    script's flags also says how to give that as the value (the '=' form)."""
     result, calls = _run_deploy_script(tmp_path, *flags)
     assert result.returncode == 2, result.stderr
     assert f"ERROR: {flag} needs a value" in result.stderr, result.stderr
+    if flags[0] == "--app-suffix" and len(flags) > 1:
+        assert f"write --app-suffix={flags[1]}" in result.stderr, result.stderr
     assert calls == [] and "==> 1/9" not in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("args, app", [(("--app-suffix=-p",), "ecg12-demo-p"), (("--app-suffix=-h",), "ecg12-demo-h"),
+                                       (("--app-suffix=-test",), "ecg12-demo-test"), (("--app-suffix", "-test"), "ecg12-demo-test"),
+                                       (("--app-suffix", "--v2"), "ecg12-demo--v2"), (("--app-suffix=--v2",), "ecg12-demo--v2")])
+def test_deploy_script_takes_any_valid_app_suffix(tmp_path, args, app):
+    """Any value of the app_suffix rule ('-' then lowercase letters, digits and hyphens) is taken: in
+    the '=' form always, as the next argument unless it is one of the script's flags (-p, -h, ...);
+    the resolved app name is the default one with that suffix."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog=cat", "--warehouse-id=wh", *args)
+    assert result.returncode == 0, result.stderr
+    assert f"--var catalog=cat --var warehouse_id=wh --var app_suffix={app.removeprefix('ecg12-demo')}" in "\n".join(calls)
+    assert f"; app: {app};" in result.stdout and f"apps get {app} -p prof -o json" in calls
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+def test_deploy_script_takes_every_value_flag_in_the_equals_form(tmp_path):
+    """--<flag>=<value> works for every flag that takes a value, exactly as --<flag> <value> (here
+    with a value that contains '=' too); a flag that takes no value refuses one after '='."""
+    spaced = ("--catalog", "cat", "--warehouse-id", "wh", "--schema", "own_schema", "--app-name", "own-app",
+              "--viewer-group", "a=b")
+    equals = tuple(f"{flag}={value}" for flag, value in zip(spaced[::2], spaced[1::2]))
+    (_, spaced_calls), (result, equals_calls) = (_run_deploy_script(tmp_path / "spaced", *spaced),
+                                                 _run_deploy_script(tmp_path / "equals", *equals))
+    assert result.returncode == 0, result.stderr
+    assert spaced_calls == equals_calls and "catalog.schema: cat.own_schema; app: own-app;" in result.stdout
+    assert "--var viewer_group=a=b" in "\n".join(equals_calls)
+    for flag in ("--run-daily", "--skip-embed-allowlist", "--help"):
+        result, calls = _run_deploy_script(tmp_path / flag, f"{flag}=1")
+        assert result.returncode == 2 and f"ERROR: {flag} takes no value" in result.stderr, result.stderr
+        assert calls == []
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+def test_deploy_script_equals_form_edge_cases(tmp_path):
+    """Only the first '=' splits a flag from its value (--mlflow-experiment=/Shared/a=b keeps
+    /Shared/a=b); a flag given twice takes its last value, in either form; --profile=<x> is -p <x>."""
+    result, calls = _run_deploy_script(tmp_path / "value-with-equals", "--catalog=cat", "--warehouse-id=wh",
+                                       "--mlflow-experiment=/Shared/a=b")
+    assert result.returncode == 0, result.stderr
+    assert "--var mlflow_experiment=/Shared/a=b" in "\n".join(calls) and "MLflow experiment: /Shared/a=b" in result.stdout
+
+    result, calls = _run_deploy_script(tmp_path / "twice", "--catalog", "first", "--catalog=cat", "--warehouse-id=wh",
+                                       "--app-name=first-app", "--app-name", "second-app")
+    assert result.returncode == 0, result.stderr
+    assert "catalog.schema: cat.biosignals; app: second-app;" in result.stdout
+    assert "--var catalog=first" not in "\n".join(calls) and "first-app" not in "\n".join(calls)
+
+    (spaced, spaced_calls), (equals, equals_calls) = (
+        _run_deploy_script(tmp_path / "p", "--catalog=cat", "--warehouse-id=wh"),
+        _run_deploy_script(tmp_path / "profile", "--catalog=cat", "--warehouse-id=wh", profile=("--profile=prof",)))
+    assert spaced.returncode == equals.returncode == 0, equals.stderr
+    assert equals_calls == spaced_calls and "bundle deploy -t full -p prof --var catalog=cat --var warehouse_id=wh" in equals_calls
+
+
+def test_deploy_script_knows_each_of_its_flags():
+    """FLAGS, the list need_dash_value checks a value against, is every label of the argument case."""
+    script = (DEMO_ROOT / "deploy.sh").read_text()
+    flags = re.search(r"^FLAGS=\((.*?)\)$", script, re.MULTILINE | re.DOTALL).group(1).split()
+    loop = script[script.index("\nwhile [[ $# -gt 0 ]]; do\n"):script.index("\ndone\n")]
+    labels = [label for line in re.findall(r"^    (-[^)]*)\)", loop, re.MULTILINE) for label in line.split("|")]
+    assert sorted(flags) == sorted(labels) and len(labels) == 17
 
 
 def test_remove_after_tags_the_jobs_with_no_date_committed():
@@ -962,7 +1131,8 @@ def test_no_hardcoded_schema_outside_config():
                 assert literal.strip("'\"") != config.SCHEMA, f"{path.relative_to(DEMO_ROOT)}: {literal}"
     for path in [DEMO_ROOT / "databricks.yml", *sorted((DEMO_ROOT / "resources").glob("*.yml"))]:
         values = _yaml_scalars(yaml.safe_load(path.read_text()))
-        assert (config.SCHEMA in values) == (path.name == "databricks.yml"), path.name   # bundle default only
+        assert (f"{config.SCHEMA}${{var.suffix}}" in values) == (path.name == "databricks.yml"), path.name   # bundle default only
+        assert config.SCHEMA not in values, path.name
     for path in (APP_COPY.parent.parent / "ui").rglob("*.ts*"):
         assert f'"{config.SCHEMA}"' not in path.read_text(), path.name
 

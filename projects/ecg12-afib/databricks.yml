@@ -13,8 +13,11 @@
 # required variables on every command, e.g.
 #   databricks bundle validate --strict -p <profile> --var catalog=<catalog> --var warehouse_id=<id>
 # (or export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>, or copy
-# variable-overrides.example.json to .databricks/bundle/<target>/variable-overrides.json and fill it
-# in: docs/configuration.md, Variables in a file instead of command-line flags).
+# variable-overrides.example.json, which lists every variable, to
+# .databricks/bundle/<target>/variable-overrides.json and fill in its two placeholders:
+# docs/configuration.md, Variables in a file instead of command-line flags).
+# A deployment of its own, next to others in one workspace: --var suffix=_<name> --var
+# app_suffix=-<name> gives it its own schema, endpoints, MLflow experiment and app name.
 bundle:
   name: biosignals-ecg12-afib
 
@@ -27,13 +30,31 @@ variables:
       REQUIRED. Unity Catalog catalog for the demo's tables, models and inference tables (no
       default: each workspace has its own). Letters, digits and underscores only. The SETUP job
       creates the schema in it if needed.
+  suffix:
+    description: >-
+      Optional ending for this deployment's names, so one setting gives it names of its own: added
+      to the defaults of schema, endpoint_prefix and mlflow_experiment (e.g. _<name> gives the schema
+      biosignals_<name> and the endpoint prefix bio_ecg12_<name>). Empty (the default) keeps the names
+      as they are; otherwise '_' then letters, digits and underscores. Why '_': schema names allow
+      letters, digits and '_' only; the endpoint prefix allows '_' and '-' and uses '_' to match the
+      schema; app names allow no '_', so the app name has app_suffix instead. A variable given its
+      own value keeps that value.
+    default: ""
+  app_suffix:
+    description: >-
+      Optional ending for the default app name (full target), e.g. -<name> gives ecg12-demo-<name>.
+      Empty (the default) keeps ecg12-demo; otherwise '-' then lowercase letters, digits and hyphens.
+      Separate from suffix because app names allow lowercase letters, digits and '-' only, at most 30
+      characters (the app name with its suffix included), and schema names allow no '-'. An app_name
+      given its own value keeps that value.
+    default: ""
   schema:
     description: >-
       Unity Catalog schema for the demo's tables, models and inference tables (letters, digits and
       underscores only). One schema per deployment: the names inside it are fixed, so the SETUP job
       records this deployment as the schema's owner and both jobs stop if another deployment owns it
-      (docs/configuration.md).
-    default: biosignals
+      (docs/configuration.md). The default ends with the suffix variable.
+    default: biosignals${var.suffix}
   warehouse_id:
     description: REQUIRED. ID of the SQL warehouse the AI/BI dashboard runs its queries on.
   endpoint_prefix:
@@ -41,8 +62,8 @@ variables:
       Prefix of the two Model Serving endpoints, <endpoint_prefix>_arr and <endpoint_prefix>_afib
       (letters, digits, '_' and '-'). Endpoint names are workspace-wide: use a value no other
       deployment in your workspace uses. The SETUP job stops rather than update an existing endpoint
-      that serves another deployment's model.
-    default: bio_ecg12
+      that serves another deployment's model. The default ends with the suffix variable.
+    default: bio_ecg12${var.suffix}
   mlflow_experiment:
     description: >-
       MLflow experiment (an absolute workspace path) that every training and validation run of the
@@ -51,14 +72,15 @@ variables:
       service principal may have no home folder yet). The default sits in the
       mlflow_experiments/biosignals subfolder of the deploying identity's home folder, so it is one
       experiment per deployer, shared by that deployer's targets and schemas (each run names the
-      <catalog>.<schema> it used).
-    default: /Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib
+      <catalog>.<schema> it used). The default ends with the suffix variable, which gives a deployment
+      an experiment of its own.
+    default: /Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib${var.suffix}
   app_name:
     description: >-
       Name of the Databricks App (full target): lowercase letters, digits and hyphens, at most 30
       characters. Override it if that name is already taken in your workspace (app names are
-      workspace-wide).
-    default: ecg12-demo
+      workspace-wide). The default ends with the app_suffix variable.
+    default: ecg12-demo${var.app_suffix}
   viewer_group:
     description: >-
       Workspace group that may view the dashboard (CAN_READ) and use the app (CAN_USE).

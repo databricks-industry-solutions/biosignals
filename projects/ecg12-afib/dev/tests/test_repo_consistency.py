@@ -1,6 +1,7 @@
-"""Single-source-of-truth and portability checks: the app's copy of common/, the bundle's
-variables, targets and resources, the job DAGs and compute, model / endpoint / schema names only
-in config, no workspace-specific values in any committed file, and the generated dashboard."""
+"""Single-source-of-truth and portability checks: the app's copy of common/, the agent skill's two
+copies, the bundle's variables, targets and resources, the job DAGs and compute, model / endpoint /
+schema names only in config, no workspace-specific values in any committed file, and the generated
+dashboard."""
 import io
 import json
 import os
@@ -38,6 +39,33 @@ def test_app_copy_of_common_is_byte_identical(module):
 
 def test_app_copy_has_only_the_mirrored_modules():
     assert sorted(p.name for p in APP_COPY.glob("*.py")) == sorted(MIRRORED)
+
+
+REPO_ROOT = DEMO_ROOT.parent.parent
+SKILL = ".agents/skills/ecg12-afib/SKILL.md"
+SKILL_CLAUDE_COPY = ".claude/skills/ecg12-afib/SKILL.md"
+SKILL_NAME_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")   # no leading, trailing or doubled hyphen
+
+
+def test_agent_skill_copies_are_identical_and_follow_the_agent_skills_format():
+    """The agent skill: .agents/skills/ecg12-afib/SKILL.md (Agent Skills format,
+    https://agentskills.io/specification) and its copy for Claude Code in .claude/skills/ (a copy,
+    not a symlink: how workspace Git folders handle symlinks is undocumented) are byte-identical;
+    its name is its folder's and valid (1-64 lowercase letters, digits and hyphens), its description
+    1-1024 characters; the root AGENTS.md links it."""
+    canonical, claude_copy = REPO_ROOT / SKILL, REPO_ROOT / SKILL_CLAUDE_COPY
+    assert canonical.is_file() and claude_copy.is_file() and not claude_copy.is_symlink()
+    assert claude_copy.read_bytes() == canonical.read_bytes(), (
+        f"{SKILL_CLAUDE_COPY} differs from {SKILL}: copy {SKILL} over {SKILL_CLAUDE_COPY}")
+    frontmatter = re.match(r"---\n(.*?)^---$", canonical.read_text(), re.DOTALL | re.MULTILINE)
+    assert frontmatter, f"{SKILL} must start with a --- YAML frontmatter block ---"
+    meta = yaml.safe_load(frontmatter.group(1))
+    assert isinstance(meta, dict), f"{SKILL}: the frontmatter must be a YAML mapping (name: ..., description: ...)"
+    name, description = meta.get("name"), meta.get("description")
+    assert name == canonical.parent.name == "ecg12-afib"
+    assert isinstance(name, str) and len(name) <= 64 and SKILL_NAME_PATTERN.fullmatch(name), name
+    assert isinstance(description, str) and description.strip() and len(description) <= 1024
+    assert f"]({SKILL})" in (REPO_ROOT / "AGENTS.md").read_text()
 
 
 def _bundle():
@@ -109,21 +137,28 @@ def test_bundle_variables_have_no_workspace_defaults():
     assert "workspace" not in bundle
 
 
-def test_variable_overrides_template_holds_placeholders_for_the_required_variables():
+OVERRIDES_TEMPLATE = DEMO_ROOT / "variable-overrides.example.json"
+PLACEHOLDER = re.compile(r"<[a-z][a-z_-]*>")
+
+
+def test_variable_overrides_template_lists_every_variable_at_its_default():
     """variable-overrides.example.json (copied to .databricks/bundle/<target>/variable-overrides.json)
-    names bundle variables only, has every required one, and holds only <...> placeholders, so no
-    workspace value can be committed in it. It lists no variable with a default: the defaults stay
-    in databricks.yml only (docs/configuration.md, Variables in a file instead of command-line flags,
-    shows how to add one)."""
-    path = DEMO_ROOT / "variable-overrides.example.json"
-    template = json.loads(path.read_text())
+    lists every bundle variable: the required ones first, as <...> placeholders, then every other one
+    in databricks.yml's order at exactly its default (${...} references included, which the CLI
+    resolves in this file too). A copy changes nothing but the two placeholders, and no workspace
+    value can be committed in it. (The CLI reads the file as plain JSON, so it can carry no
+    comments.)"""
+    template = json.loads(OVERRIDES_TEMPLATE.read_text())
     variables = _bundle()["variables"]
-    required = {name for name, variable in variables.items() if "default" not in variable}
-    assert required == {"catalog", "warehouse_id"}
-    assert set(template) <= set(variables), set(template) - set(variables)
-    assert required <= set(template) and not {name for name in template if "default" in variables[name]}
-    assert all(isinstance(value, str) and re.fullmatch(r"<[a-z][a-z_-]*>", value) for value in template.values()), template
-    assert path in _project_files()                    # the leak check below reads it too
+    required = [name for name, variable in variables.items() if "default" not in variable]
+    assert required == ["catalog", "warehouse_id"]
+    assert list(template) == required + [name for name in variables if name not in required]
+    for name in required:
+        assert isinstance(template[name], str) and PLACEHOLDER.fullmatch(template[name]), name
+    for name in variables.keys() - set(required):
+        default = variables[name]["default"]
+        assert template[name] == default and type(template[name]) is type(default), name
+    assert OVERRIDES_TEMPLATE in _project_files()       # the leak check below reads it too
     assert ".databricks/" in (DEMO_ROOT.parent.parent / ".gitignore").read_text().splitlines()   # the copy is never committed
 
 

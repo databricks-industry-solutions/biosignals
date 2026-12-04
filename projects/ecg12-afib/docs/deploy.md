@@ -2,65 +2,38 @@
 
 [← ecg12-afib README](../README.md)
 
-**Before you start:** deploying from the workspace's bundle editor (Path 1a) needs no local tools. The
-CLI commands on this page need the Databricks CLI 0.286.0 or later and a logged-in profile; Path 2 also
-needs apx and uv. New to these? The [quickstart](quickstart.md) installs them and logs you in step by
-step ([Step 1](quickstart.md#step-1-install-the-tools-once), [Step 2](quickstart.md#step-2-log-in-to-your-workspace-once)).
+**Before you start:** the commands on this page need the Databricks command-line interface (CLI)
+0.286.0 or later and a logged-in profile; Path 2 also needs apx and uv. The [quickstart](quickstart.md)
+installs them and logs you in ([Step 1](quickstart.md#step-1-install-the-tools-once),
+[Step 2](quickstart.md#step-2-log-in-to-your-workspace-once)). Commands are for macOS or Linux; on
+Windows, do the [Windows setup](windows-setup.md) first.
 
 ## Deploy
 
-Pick what to deploy (the bundle's target) and where to deploy it from:
+The bundle (`databricks.yml` and `resources/`) lists the jobs, the dashboard and the app; a target
+(`no_app` or `full`) picks which to deploy. Both paths deploy from the CLI:
 
-| What | From the workspace (bundle editor, no local tools) | From the CLI (your computer) |
+| What | Target | How |
 |---|---|---|
-| Jobs + dashboard (target `no_app`) | [Path 1a](#path-1a-jobs-and-dashboard-from-the-workspace) | [Path 1b](#path-1b-jobs-and-dashboard-from-the-cli) |
-| Everything, including the app (target `full`) | not possible: the app is built on your computer first | [Path 2](#path-2-everything-including-the-app-from-the-cli) |
+| Jobs + dashboard | `no_app` | [Path 1](#path-1-jobs-and-dashboard) |
+| Everything, including the app | `full` | [Path 2](#path-2-everything-including-the-app) |
 
 Both targets create the two jobs, the two serving endpoints and the dashboard; only `full` adds the
-app. Keep using the same way for a given deployment ([Pick one way to deploy](#pick-one-way-to-deploy)).
+app, whose React user interface is built on your computer (`app/build_from_lockfiles.sh`).
 
-The bundle editor can't deploy `full`: the app's build folder (`app/.build`) is made by
-`app/build_from_lockfiles.sh` on your computer and isn't in the repository, so the editor stops with
-`stat app/.build: no such file or directory`.
+These docs deploy from the CLI; to work in the workspace instead, see
+[Deploy from one place](#deploy-from-one-place).
 
 **What the deploying identity needs:** `USE CATALOG` and `CREATE SCHEMA` on the catalog (or, if the
 schema exists, `USE SCHEMA`, `CREATE TABLE` and `CREATE MODEL` on it); serverless jobs, including
-serverless GPU; permission to create Model Serving endpoints; `CAN_USE` on the warehouse; for
+serverless GPU (graphics processing unit); permission to create Model Serving endpoints; `CAN_USE` on the warehouse; for
 `full`, permission to create apps. Adding the embedding allowlist entry needs a workspace admin.
 
-### Path 1a: jobs and dashboard, from the workspace
+### Path 1: jobs and dashboard
 
-**For you if you have no local tools: everything happens in the workspace's bundle editor.**
-
-1. Clone this repository into the workspace as a Git folder.
-2. Set the required variables without editing the committed `databricks.yml`. In the Git folder,
-   create `projects/ecg12-afib/.databricks/bundle/no_app/variable-overrides.json` from the template
-   `projects/ecg12-afib/variable-overrides.example.json`, with your values in place of the placeholders:
-   ```json
-   {"catalog": "<catalog>", "warehouse_id": "<warehouse-id>"}
-   ```
-   Add `"schema": "<your_schema>"` for a schema of this deployment's own, and any other variable from
-   [Configuration](configuration.md) ([Variables in a file instead of command-line flags](configuration.md#variables-in-a-file-instead-of-command-line-flags)).
-   If the bundle editor still reports a required variable without a value, set the values under
-   `targets.no_app.variables` in your Git folder's copy of `databricks.yml` instead, and do not
-   commit that change.
-3. Open `projects/ecg12-afib/databricks.yml` in the bundle editor and deploy (target `no_app`, the
-   default). Then run `ecg12_afib_setup`, then `ecg12_afib_daily`, from the Deployments tab.
-4. Open the dashboard and publish it once more (**Publish**, upper right), so its Ask Genie works.
-   Publish as the person who deployed: viewers' queries run with the publisher's credentials
-   ([Dashboard](dashboard.md), Ask Genie).
-
-### Path 1b: jobs and dashboard, from the CLI
-
-**For you if you have the Databricks CLI on your computer and a clone of this repository.**
-
-Needs the Databricks CLI 0.286.0 or later and a logged-in profile (quickstart
-[Step 1](quickstart.md#step-1-install-the-tools-once) and [Step 2](quickstart.md#step-2-log-in-to-your-workspace-once)).
-The `export` line sets your values once, for every `bundle` command after it in the same terminal
-(add `BUNDLE_VAR_schema=<schema>` for a schema other than `biosignals`; in a new terminal, run it
-again). A `--var` flag wins over these values, and they win over a
-[variables file](configuration.md#variables-in-a-file-instead-of-command-line-flags), which you can
-use instead. In PowerShell, set each one as `$env:BUNDLE_VAR_catalog = "<catalog>"`.
+The `export` line sets your values for every later `bundle` command in that terminal (add
+`BUNDLE_VAR_schema=<schema>` for a schema other than `biosignals`). Or use a
+[variables file](configuration.md#variables-in-a-file-instead-of-command-line-flags).
 
 ```bash
 cd projects/ecg12-afib
@@ -75,85 +48,100 @@ databricks lakeview publish <dashboard-id> --json '{"embed_credentials": true, "
 ```
 
 - `plan` shows what `deploy` will add, change or delete, without changing anything.
-- The last two commands publish the dashboard again after DAILY, so its Ask Genie works. The first
-  prints `<dashboard-id>` (without `jq`: the part of the dashboard's URL after `/dashboardsv3/` in
-  the plain summary). Publish with the profile you deployed with: viewers' queries run with the
-  publisher's credentials ([Dashboard](dashboard.md), Ask Genie). Keep `embed_credentials` in the
-  JSON, and write `false` if you set it to `false` (the API's default for a missing one is `true`).
-- Deployed this folder to another workspace before? Its old state in `.databricks/bundle/<target>/`
-  makes `plan` stop with `lineage mismatch in state files` (or `deploy` with `Unable to find dashboard [...]`):
-  use a fresh clone for each workspace, or delete that folder (move out a `variable-overrides.json` first).
+- The last two commands publish the dashboard again after DAILY, with the profile you deployed
+  with, so its Ask Genie works. Keep `embed_credentials` in the JSON (JavaScript Object Notation) body, `false` if you set it to
+  `false` ([Dashboard](dashboard.md), Ask Genie).
+- `lineage mismatch in state files` or `Unable to find dashboard [...]`: this folder was deployed to
+  another workspace before; use a fresh clone, or delete `.databricks/bundle/<target>/` (move out a
+  `variable-overrides.json` first).
 
-### Path 2: everything including the app, from the CLI
+### Path 2: everything, including the app
 
-**For you if you want the app too: `deploy.sh` builds it on your computer and deploys everything.**
+**Prerequisites:** [apx](https://github.com/databricks-solutions/apx) **0.3.8** exactly,
+[uv](https://docs.astral.sh/uv/), the Databricks CLI 0.286.0 or later, `jq`, `python3`, and a CLI
+profile for your workspace (`databricks auth login -p <profile>`).
 
-Moving an existing setup to `full`? The cleanest way is to tear it down first ([Teardown](teardown.md),
-including any app you created with separate CLI steps), then deploy `full` fresh with `deploy.sh`.
-Teardown deletes the trained models and tables, so the SETUP run retrains them. (Adding the app on
-its own to an existing `no_app` setup avoids retraining, but leaves the app outside the bundle, to
-manage by hand.)
-
-**Prerequisites:** [apx](https://github.com/databricks-solutions/apx) **0.3.8** exactly (it brings
-its own bun, which builds the UI), [uv](https://docs.astral.sh/uv/), the Databricks CLI 0.286.0 or
-later, `jq`, `python3`, and a CLI profile for your workspace (`databricks auth login -p <profile>`).
-The app's wheel and compiled UI are not committed: `deploy.sh` builds them from the lockfiles.
+Moving an existing `no_app` setup to `full`? Cleanest: tear it down first ([Teardown](teardown.md)),
+then deploy `full` fresh with `deploy.sh`; SETUP retrains the models.
 
 ```bash
 cd projects/ecg12-afib
 ./deploy.sh -p <profile> --catalog <catalog> --warehouse-id <id> [--run-daily]
 ```
 
-`deploy.sh` checks its flags and the prerequisites, builds the app, validates and plans the bundle,
-deploys it, runs the SETUP job, lets the app query the endpoints, starts the app and adds it to the
-dashboard-embedding allowlist. It stops with an error at the first step that fails. Each step:
-[What deploy.sh does](architecture.md#what-deploysh-does).
+It builds the app, deploys everything, runs SETUP, and stops at the first step that fails
+([What deploy.sh does](architecture.md#what-deploysh-does)). To review its plan before it deploys,
+run these yourself first:
 
-- **`--run-daily`** also runs the DAILY job once and then publishes the dashboard again, so its Ask
-  Genie works. Without it, the script prints the publish command to run once DAILY has run.
+```bash
+cd projects/ecg12-afib
+export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>
+app/build_from_lockfiles.sh
+databricks bundle validate --strict -t full -p <profile>
+databricks bundle plan -t full -p <profile>
+```
+
+- **`--run-daily`** also runs the DAILY job once, then publishes the dashboard again so its Ask
+  Genie works (without it, the script prints the publish command).
 - **Other options:** `--schema`, `--endpoint-prefix`, `--mlflow-experiment`, `--app-name`,
   `--viewer-group`, `--embed-credentials`, `--remove-after` (the [bundle variables](configuration.md)).
-- **Embedding allowlist:** adding the app's domain needs a workspace admin; `--skip-embed-allowlist`
-  skips it and prints the domain. If the dashboard does not show in the app, an admin adds it by hand
-  (Settings > Security > Embed dashboards).
-- **Re-running is safe:** every step updates in place, and the SETUP job retrains and re-gates both models.
+- **Embedding allowlist:** needs a workspace admin; `--skip-embed-allowlist` skips it and prints the
+  domain for an admin to add (Settings > Security > Embed dashboards;
+  [Manage dashboard and Genie Agent embedding](https://docs.databricks.com/aws/en/ai-bi/admin/embed)).
+- **Re-running is safe:** every step updates in place.
 
-### Pick one way to deploy
+**Without `deploy.sh`:** after the five commands above, the same steps by hand:
 
-- **From the workspace** (the bundle editor, [Path 1a](#path-1a-jobs-and-dashboard-from-the-workspace)): the jobs run the notebooks in your Git folder
-  ([source-linked deployment](https://docs.databricks.com/aws/en/dev-tools/bundles/workspace-deploy)).
-- **From the CLI** ([Path 1b](#path-1b-jobs-and-dashboard-from-the-cli), or `deploy.sh` in [Path 2](#path-2-everything-including-the-app-from-the-cli)): the
-  CLI uploads a copy of the project, with your local edits, and the jobs run that copy
-  ([`workspace.sync_mode`](https://docs.databricks.com/aws/en/dev-tools/bundles/reference#workspacesync_mode)).
+```bash
+databricks bundle deploy -t full -p <profile>
+databricks bundle run ecg12_afib_setup -t full -p <profile>
+databricks apps get <app_name> -p <profile> -o json                        # note service_principal_client_id
+databricks serving-endpoints get <endpoint_prefix>_arr -p <profile> -o json  # note id; same for _afib
+databricks serving-endpoints update-permissions <endpoint-id> -p <profile> --json '{"access_control_list": [{"service_principal_name": "<app-sp-client-id>", "permission_level": "CAN_QUERY"}]}'
+databricks bundle run ecg12_afib_app -t full -p <profile>
+databricks bundle run ecg12_afib_daily -t full -p <profile>
+```
 
-> **Why:** both ways update the same jobs, so mixing them doesn't itself cause an error, but the
-> jobs then run whichever copy the last deploy used. **An edit can then have no effect.** To
-> switch, redeploy from the new way (no teardown needed).
+Run `update-permissions` once per endpoint (`_arr` and `_afib`). Then a workspace admin adds the
+app's address under Settings > Security > Embed dashboards, and you publish the dashboard (the last
+two commands of [Path 1](#path-1-jobs-and-dashboard), with `-t full`).
+
+### Deploy from one place
+
+These docs deploy the demo from the CLI. Path 1 can also be deployed from a workspace Git folder with
+the bundle editor ([Collaborate on bundles in the workspace](https://docs.databricks.com/aws/en/dev-tools/bundles/workspace),
+[Deploy bundles and run workflows from the workspace](https://docs.databricks.com/aws/en/dev-tools/bundles/workspace-deploy));
+Path 2 can't, because this repo's app is built on your computer first. Other apps can be built on
+Databricks itself ([Get started with Databricks Apps](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/get-started)).
+Deploy each deployment from one place: whichever deploys last sets what the jobs run
+([Where to edit](adapt.md#where-to-edit)). After a deploy from the workspace, use Databricks CLI
+1.23.0 or later for CLI deploys.
+
+Changing the code? See [Adapt it to your own project](adapt.md).
 
 ## Configuration
 
 `catalog` and `warehouse_id` are required; every other setting has a default. Give each deployment
-its own `schema` and `endpoint_prefix`. Every setting, and how to set them once in a file:
-[Configuration](configuration.md) ([Variables in a file](configuration.md#variables-in-a-file-instead-of-command-line-flags),
-[Expiry tag](configuration.md#expiry-tag-removeafter), [One schema per deployment](configuration.md#one-schema-per-deployment),
-[Where the MLflow runs go](configuration.md#where-the-mlflow-runs-go)).
+its own `schema` and `endpoint_prefix`. Every setting: [Configuration](configuration.md).
 
 ## Cost
 
-These are billable resources in your workspace:
+Billable resources ([Databricks pricing](https://www.databricks.com/product/pricing); actual use:
+the [billable usage system table](https://docs.databricks.com/aws/en/admin/system-tables/billing)):
 
 - **Serverless job runs:** SETUP trains and gates on serverless GPU (A10); DAILY runs on standard
   serverless. The DAILY schedule is paused.
 - **Two Model Serving endpoints:** workload size Small with scale-to-zero, so they cost only while
-  they serve, and the first request after idling waits for them to start. While someone has the
-  app's Live tab open, its warm-up pings keep both endpoints awake (one request each every 10
-  minutes); they scale to zero again once no page is open.
-- **The SQL warehouse**, while the dashboard runs queries.
+  they serve. An open Live tab in the app keeps both awake; they scale to zero once no page is
+  open. Waking takes minutes ([Scale-to-zero and the app](architecture.md#scale-to-zero-and-the-app)):
+  before a demo, open the Live tab a few minutes early.
+- **The SQL (Structured Query Language) warehouse**, while the dashboard runs queries.
 - **The app**, while it is running (`databricks apps stop <app_name> -p <profile>` stops it).
+- **Storage**, which grows: the tables in your schema, the model versions each SETUP run
+  registers, and the MLflow experiment's runs ([Teardown](teardown.md)).
 
 ## Teardown
 
-[Teardown](teardown.md) removes a deployment. `bundle destroy` removes the jobs, the dashboard and
-(`full`) the app; then, only after a check that the schema belongs to this deployment, you delete
-its serving endpoints, models and tables (and, optionally, the MLflow experiment). The trained
-models are gone afterwards: a new deployment's SETUP run trains them again.
+[Teardown](teardown.md) removes a deployment: `bundle destroy`, then, after checking the schema is
+this deployment's, its endpoints, models and tables. To keep those:
+[Start fresh without a full teardown](teardown.md#start-fresh-without-a-full-teardown).

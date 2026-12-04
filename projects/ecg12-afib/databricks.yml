@@ -13,8 +13,9 @@
 # required variables on every command, e.g.
 #   databricks bundle validate --strict -p <profile> --var catalog=<catalog> --var warehouse_id=<id>
 # (or export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>, or copy
-# variable-overrides.example.json to .databricks/bundle/<target>/variable-overrides.json and fill it
-# in: docs/configuration.md, Variables in a file instead of command-line flags).
+# variable-overrides.example.json, which lists every variable, to
+# .databricks/bundle/<target>/variable-overrides.json and fill in its two placeholders:
+# docs/configuration.md, Variables in a file instead of command-line flags).
 bundle:
   name: biosignals-ecg12-afib
 

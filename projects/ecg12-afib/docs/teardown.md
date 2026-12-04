@@ -2,13 +2,43 @@
 
 [← ecg12-afib README](../README.md)
 
-Delete only what belongs to this deployment. The model and table names are the same in every
-deployment, so first check that the schema is yours: the jobs record its owner in
-`<catalog>.<schema>.ecg12_afib_deployment` ([One schema per deployment](configuration.md#one-schema-per-deployment)).
+## Start fresh without a full teardown
+
+To start over but keep the tables, registered models, serving endpoints and MLflow experiment: run
+`databricks bundle destroy`, then deploy again with the same user, target and settings. Destroy
+removes only the jobs, the dashboard, (`full`) the app, and the bundle's folder. The jobs reuse
+the schema.
+
+- **New IDs:** the jobs and the dashboard come back with new IDs. Update anything that points at
+  the old ones, and publish the dashboard again.
+- **`full`:** destroy also deletes the app and its endpoint permissions. Redeploy with `deploy.sh`,
+  which grants them again; a plain `bundle deploy -t full` does not.
+- **Same user and target only:** any other deployment finds another owner in the schema and stops
+  before writing; deploy it into a new schema.
+- **Side by side instead** (for example, to compare versions): give the new deployment its own
+  schema, `endpoint_prefix` and app name
+  ([One schema per deployment](configuration.md#one-schema-per-deployment)), and tear the old one
+  down later.
+- **An app added by hand**, outside the bundle, stays. Remove it with
+  `databricks apps delete <app-name>`, always with the name: without one, inside the project
+  folder, the command removes everything the bundle deployed.
+
+## Full teardown
+
+The model and table names are the same in every deployment, so first check that the schema is
+yours: the jobs record its owner in `<catalog>.<schema>.ecg12_afib_deployment`. The commands need
+bash or zsh (macOS, Linux, or WSL on Windows) and `jq`
+([quickstart step 1](quickstart.md#step-1-install-the-tools-once)).
+
+If this deployment wrote to more than one schema, run the steps once for each schema this lists:
+
+```sql
+SELECT table_catalog, table_schema FROM system.information_schema.tables
+WHERE table_name = 'ecg12_afib_deployment'
+```
 
 **1. Check the schema's owner** (reads only; needs `CAN_USE` on the warehouse and `SELECT` on the
-table). It compares the recorded owner with this deployment's identity,
-`<workspace id>:<bundle root path>`, and prints `OK` or `STOP`:
+table). It prints `OK` or `STOP`:
 
 ```bash
 cd projects/ecg12-afib
@@ -23,21 +53,18 @@ if [ "$OWNER" = "$MINE" ]; then echo "OK: $UC belongs to this deployment ($MINE)
 else echo "STOP: $UC belongs to '${OWNER:-no deployment}', not to this deployment ($MINE): delete nothing in it"; fi
 ```
 
-On `STOP`, delete nothing in that schema (steps 3 and 4): it holds another deployment's models and
-tables, or none of this demo's. Step 2 is still safe: it removes only this bundle's own resources.
+On `STOP`, delete nothing in that schema (steps 3 and 4). Step 2 is still safe: it removes only
+this bundle's own resources.
 
-**2. Remove what the bundle created:** the jobs, the dashboard and (`full`) the app. The MLflow
-experiment is not one of them and stays, with its run history
-([Where the MLflow runs go](configuration.md#where-the-mlflow-runs-go)).
+**2. Remove what the bundle created** (the jobs, the dashboard and (`full`) the app; the MLflow
+experiment stays, see step 5). It asks you to confirm; in a script, add `--auto-approve`:
 
 ```bash
 databricks bundle destroy "${VARS[@]}"
 ```
 
-**3. Only after `OK`: delete this deployment's endpoints and models.** Delete the endpoints named
-by your `endpoint_prefix` (`<endpoint_prefix>_arr`, `<endpoint_prefix>_afib`), and only if each one
-serves your own `<catalog>.<schema>` models: endpoint names are workspace-wide, so another
-deployment's endpoint can have a similar name.
+**3. Only after `OK`: delete this deployment's endpoints and models.** The loop deletes each
+endpoint only if it serves your own `<catalog>.<schema>` model (endpoint names are workspace-wide).
 
 ```bash
 PREFIX=<endpoint_prefix>
@@ -62,16 +89,18 @@ for m in bio_ecg12_arr bio_ecg12_afib; do
 done
 ```
 
-**4. Only after `OK`: drop the tables,** `ecg12_afib_deployment` last (`training_data_12l`,
-`batch_data_12l_*`, `arr_triaged_12l_*`, `arr_triage_history_12l`,
-`dailyOrweekly_arr_afib_inference_12l`, `bio_ecg12_*_payload`, then `ecg12_afib_deployment`). If
-the schema holds nothing else, drop it whole instead: `databricks schemas delete "$UC" --force -p "$P"`
-removes it with everything in it (a SQL `DROP SCHEMA ... CASCADE` also works, but not on every
-warehouse type). Once `ecg12_afib_deployment` is gone, the next SETUP run in that schema records a
-new owner. Finally, remove the app's domain from the embedding allowlist.
+**4. Only after `OK`: drop the tables:** `training_data_12l`, `batch_data_12l_*`,
+`arr_triaged_12l_*`, `arr_triage_history_12l`, `dailyOrweekly_arr_afib_inference_12l`,
+`bio_ecg12_*_payload`, then `ecg12_afib_deployment` last.
+
+- If the schema holds nothing else, drop it whole instead: `databricks schemas delete "$UC" --force -p "$P"`
+  (a SQL `DROP SCHEMA ... CASCADE` does not work on every warehouse type).
+- Finally, a workspace admin removes the app's address under Settings > Security > Embed dashboards
+  ([Manage dashboard and Genie Agent embedding](https://docs.databricks.com/aws/en/ai-bi/admin/embed)).
+  Skip this if you'll deploy an app with the same name again: its address stays the same.
 
 **5. Optional: delete the MLflow experiment,** only if no other deployment of yours logs to it (by
-default your targets and schemas share one) and you no longer need the run history:
+default they share one) and you no longer need the run history:
 
 ```bash
 EXP=$(databricks bundle validate "${VARS[@]}" -o json | jq -r .variables.mlflow_experiment.value)

@@ -144,15 +144,15 @@ jobs:
           echo "databricks bundle validate --strict ${vars[*]}"
           databricks bundle validate --strict "${vars[@]}"
 
-      # A project's variable-overrides.example.json lists every variable: the required ones as <...>
-      # placeholders, every other one at its databricks.yml default, ${...} references included, so a
-      # copy of it changes nothing but the placeholders. One comparison with the real CLI: `bundle
-      # validate` without an overrides file against `bundle validate` with the template copied in
-      # unedited as the overrides file. Both sides get the placeholder values of the step above as
-      # --var, for the variables databricks.yml declares without a default or lookup (not for every
-      # <...> in the template, so an optional variable left as a placeholder shows up as a
-      # difference). Those win over the file's placeholders, so the values must be the same: every
-      # other value in the file, empty ones included, is the default.
+      # A project's variable-overrides.example.json holds <...> placeholders for the required
+      # variables, and any other variable it sets is at its databricks.yml default, so a copy of it
+      # changes nothing but the placeholders. One comparison with the real CLI: `bundle validate`
+      # without an overrides file against `bundle validate` with the template copied in unedited as
+      # the overrides file. Both sides get the placeholder values of the step above as --var, for the
+      # variables databricks.yml declares without a default or lookup (not for every <...> in the
+      # template, so an optional variable left as a placeholder shows up as a difference). Those win
+      # over the file's placeholders, so the values must be the same: every other value in the file,
+      # empty ones included, is the default.
       - name: databricks bundle validate --strict with variable-overrides.example.json (if the project has one)
         if: steps.credentials.outputs.available == 'true' && hashFiles(format('{0}/variable-overrides.example.json', matrix.project)) != ''
         working-directory: ${{ matrix.project }}
@@ -161,9 +161,13 @@ jobs:
           target=$(python - <<'PY'
           import yaml
           targets = (yaml.safe_load(open("databricks.yml")) or {}).get("targets") or {}
-          print(next((name for name, spec in targets.items() if (spec or {}).get("default")), next(iter(targets))))
+          print(next((name for name, spec in targets.items() if (spec or {}).get("default")), next(iter(targets), "")))
           PY
           )
+          if [[ -z "$target" ]]; then
+            echo "Skipping overrides comparison: no targets declared"
+            exit 0
+          fi
           example=variable-overrides.example.json
           overrides=".databricks/bundle/$target/variable-overrides.json"
           values() { databricks bundle validate --strict -t "$target" -o json "$@" | jq -S '.variables | map_values(.value)'; }

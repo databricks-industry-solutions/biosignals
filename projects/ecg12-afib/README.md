@@ -38,7 +38,7 @@ classes and the same lifecycle still applies ([how](docs/adapt.md)).
   ([Variables in a file](docs/configuration.md#variables-in-a-file-instead-of-command-line-flags)).
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 
 # Jobs + dashboard (no local build)
 databricks bundle deploy -p <profile> --var catalog=<catalog> --var warehouse_id=<id>

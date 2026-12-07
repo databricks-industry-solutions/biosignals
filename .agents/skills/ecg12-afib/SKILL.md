@@ -25,8 +25,11 @@ task, then follow it. Don't copy commands from memory.
    user pick. The same goes for every other setting: don't fill in values from old workspace assets.
 3. **Pick the path with the user:** Path 1 (target `no_app`: jobs and dashboard) or Path 2 (target
    `full`: everything, including the app, built on the user's computer with apx 0.3.8 and uv).
-4. **Show the plan before changing anything.** Run `databricks bundle validate --strict` and
-   `databricks bundle plan` first and show the result. Ask before `bundle deploy`, `deploy.sh`,
+4. **Show the plan before changing anything.** Path 1: run
+   `databricks bundle validate --strict -t no_app` and `databricks bundle plan -t no_app`. Path 2:
+   run `app/build_from_lockfiles.sh` first (the `full` target needs the built `app/.build`), then
+   the same two commands with `-t full`. Show the result and get the user's approval:
+   `deploy.sh` does not stop after its own plan. Ask before `bundle deploy`, `deploy.sh`,
    `bundle run`, `bundle destroy` or any delete: they create, change or remove billable resources,
    and SETUP trains on serverless GPU.
 5. **Deploy each deployment from one place:** the local clone with the CLI, or a workspace Git folder

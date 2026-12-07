@@ -7,8 +7,9 @@ synthetic data only.
 - **`projects/ecg12-afib/`:** to deploy, check, adapt or remove it, use the skill in
   [`.agents/skills/ecg12-afib/SKILL.md`](.agents/skills/ecg12-afib/SKILL.md). It points to the
   project's docs, which are the source of truth, and lists the rules to follow: ask which CLI
-  profile, catalog and warehouse to use; show `bundle validate` and `bundle plan` before deploying;
-  ask before anything that creates, changes or removes resources.
+  profile, catalog and warehouse to use; show `bundle validate` and `bundle plan` for the chosen
+  target before deploying (for `full`, after `app/build_from_lockfiles.sh`); ask before anything
+  that creates, changes or removes resources.
 - **Changing code:** run the project's tests before you redeploy
   (`projects/ecg12-afib/dev/tests/run_tests_python311.sh`), and keep `projects/ecg12-afib/common/`
   and the app's copy in `projects/ecg12-afib/app/src/ecg_demo_react/backend/common/` the same (a

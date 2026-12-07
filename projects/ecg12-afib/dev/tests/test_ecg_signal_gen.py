@@ -1,6 +1,6 @@
 """Tests for the shared 12-lead generator (common/ecg_signal_gen.py).
 
-    cd projects/ecg12-afib && python -m pytest dev/tests -v
+    cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib" && python -m pytest dev/tests -v
 """
 import numpy as np
 import pytest

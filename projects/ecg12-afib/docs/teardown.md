@@ -41,7 +41,7 @@ WHERE table_name = 'ecg12_afib_deployment'
 table). It prints `OK` or `STOP`:
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 P=<profile>; T=<no_app|full>; CATALOG=<catalog>; SCHEMA=<schema>; WH=<warehouse-id>
 VARS=(-t "$T" -p "$P" --var "catalog=$CATALOG" --var "schema=$SCHEMA" --var "warehouse_id=$WH")
 UC="$CATALOG.$SCHEMA"

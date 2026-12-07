@@ -29,7 +29,7 @@ Copy the template [`variable-overrides.example.json`](../variable-overrides.exam
 its placeholders; `databricks bundle` commands and `deploy.sh` both read it:
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 mkdir -p .databricks/bundle/no_app
 cp variable-overrides.example.json .databricks/bundle/no_app/variable-overrides.json
 # edit the copy: "<catalog>" and "<warehouse-id>" become your values
@@ -44,11 +44,10 @@ databricks bundle validate --strict -t no_app -p <profile>
 - **Precedence.** A `--var` flag wins over a `BUNDLE_VAR_<name>` environment variable, and both win
   over the file; the file wins over a target's `variables` in `databricks.yml` and over the defaults
   ([bundle variables](https://docs.databricks.com/aws/en/dev-tools/bundles/variables)).
-- **The template lists every setting.** Fill in the two placeholders, `<catalog>` and
-  `<warehouse-id>`; every other line is its `databricks.yml` default (the CLI fills in
-  `${workspace.current_user.userName}` in `mlflow_experiment`). Change what you need. Delete any
-  line you don't change, so it keeps following the repo's default. A deployment next to another one
-  changes at least `schema` and `endpoint_prefix` (and `app_name` for `full`)
+- **The template holds only the two required settings.** Fill in its placeholders, `<catalog>` and
+  `<warehouse-id>`. Add an optional key from the table above only when you change it, so the rest
+  keep following the repo's defaults. A deployment next to another one adds at least `schema` and
+  `endpoint_prefix` (and `app_name` for `full`)
   ([One schema per deployment](#one-schema-per-deployment)).
 - **Values only, never the workspace or a secret:** no host, profile, token or password belongs in
   the file.

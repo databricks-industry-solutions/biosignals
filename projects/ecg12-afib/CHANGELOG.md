@@ -6,7 +6,7 @@ its release.
 
 ## [Unreleased]
 
-Docs, an agent skill, and the settings template and its checks. No change to notebooks, jobs or
+Docs, an agent skill, and a check of the settings template. No change to notebooks, jobs or
 models.
 
 ### Added
@@ -30,8 +30,9 @@ models.
   the CLI. The quickstart is for macOS and Linux.
 - **Diagrams**: an overview and a detailed one in [How it works](docs/architecture.md), and the model
   cycle in [Model lifecycle](docs/model-lifecycle.md).
-- **Settings template**: `variable-overrides.example.json` lists every setting; a test and a CI check
-  keep it in step with `databricks.yml`.
+- **Settings template**: `variable-overrides.example.json` still holds only the two required
+  settings; a continuous integration (CI) check now confirms that a copy of it changes nothing but
+  those two.
 - **Naming**: the endpoints' request logging is called AI Gateway (legacy), as in Databricks' docs.
 
 ### Fixed

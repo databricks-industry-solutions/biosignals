@@ -35,7 +35,7 @@ docstring with more.
 ## Running them
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 dev/tests/run_tests_python311.sh            # = the command below
 dev/tests/run_tests_python311.sh dev/tests/test_scoring_and_io.py -v
 ```
@@ -69,7 +69,7 @@ uv run --no-project --isolated --python 3.11 \
 with pytest and `httpx2` (the HTTP client of FastAPI's test client) added for this run only:
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 uv run --project app --frozen --with pytest==9.1.1 --with httpx2==2.16.2 \
   python -B -m pytest -p no:cacheprovider dev/tests/test_app_backend.py -q
 ```

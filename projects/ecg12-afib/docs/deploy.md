@@ -36,7 +36,7 @@ The `export` line sets your values for every later `bundle` command in that term
 [variables file](configuration.md#variables-in-a-file-instead-of-command-line-flags).
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>
 databricks bundle validate --strict -p <profile>
 databricks bundle plan -p <profile>
@@ -49,8 +49,8 @@ databricks lakeview publish <dashboard-id> --json '{"embed_credentials": true, "
 
 - `plan` shows what `deploy` will add, change or delete, without changing anything.
 - The last two commands publish the dashboard again after DAILY, with the profile you deployed
-  with, so its Ask Genie works. Keep `embed_credentials` in the JSON (JavaScript Object Notation) body, `false` if you set it to
-  `false` ([Dashboard](dashboard.md), Ask Genie).
+  with, so its Ask Genie works. Keep `embed_credentials` in the JSON (JavaScript Object Notation)
+  body, `false` if you set it to `false` ([Dashboard](dashboard.md), Ask Genie).
 - `lineage mismatch in state files` or `Unable to find dashboard [...]`: this folder was deployed to
   another workspace before; use a fresh clone, or delete `.databricks/bundle/<target>/` (move out a
   `variable-overrides.json` first).
@@ -65,7 +65,7 @@ Moving an existing `no_app` setup to `full`? Cleanest: tear it down first ([Tear
 then deploy `full` fresh with `deploy.sh`; SETUP retrains the models.
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 ./deploy.sh -p <profile> --catalog <catalog> --warehouse-id <id> [--run-daily]
 ```
 
@@ -74,7 +74,7 @@ It builds the app, deploys everything, runs SETUP, and stops at the first step t
 run these yourself first:
 
 ```bash
-cd projects/ecg12-afib
+cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>
 app/build_from_lockfiles.sh
 databricks bundle validate --strict -t full -p <profile>

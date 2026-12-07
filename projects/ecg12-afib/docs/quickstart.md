@@ -121,7 +121,8 @@ databricks bundle summary -t no_app -p <profile> --var catalog=<catalog> --var w
 databricks lakeview publish <dashboard-id> --json '{"embed_credentials": true, "warehouse_id": "<warehouse-id>"}' -p <profile>
 ```
 
-Or click **Publish** on the dashboard.
+Write `"embed_credentials": false` if you deployed with it set to `false`, and keep the field either
+way: a missing one means `true`. Or click **Publish** on the dashboard.
 
 To drop the `--var` options, make a settings folder (a fresh clone doesn't have it yet; if it
 exists, the first line does nothing), copy the template into it, and fill in its `<catalog>` and

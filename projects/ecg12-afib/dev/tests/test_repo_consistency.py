@@ -141,23 +141,19 @@ OVERRIDES_TEMPLATE = DEMO_ROOT / "variable-overrides.example.json"
 PLACEHOLDER = re.compile(r"<[a-z][a-z_-]*>")
 
 
-def test_variable_overrides_template_lists_every_variable_at_its_default():
+def test_variable_overrides_template_holds_only_the_required_variables_as_placeholders():
     """variable-overrides.example.json (copied to .databricks/bundle/<target>/variable-overrides.json)
-    lists every bundle variable: the required ones first, as <...> placeholders, then every other one
-    in databricks.yml's order at exactly its default (${...} references included, which the CLI
-    resolves in this file too). A copy changes nothing but the two placeholders, and no workspace
-    value can be committed in it. (The CLI reads the file as plain JSON, so it can carry no
-    comments.)"""
+    holds exactly the bundle variables declared without a default, each as a <...> placeholder: a
+    copy sets nothing else, so every other variable keeps following its databricks.yml default, and
+    no workspace value can be committed in it. (The CLI reads the file as plain JSON, so it can carry
+    no comments.)"""
     template = json.loads(OVERRIDES_TEMPLATE.read_text())
     variables = _bundle()["variables"]
     required = [name for name, variable in variables.items() if "default" not in variable]
     assert required == ["catalog", "warehouse_id"]
-    assert list(template) == required + [name for name in variables if name not in required]
+    assert template == {"catalog": "<catalog>", "warehouse_id": "<warehouse-id>"}
     for name in required:
-        assert isinstance(template[name], str) and PLACEHOLDER.fullmatch(template[name]), name
-    for name in variables.keys() - set(required):
-        default = variables[name]["default"]
-        assert template[name] == default and type(template[name]) is type(default), name
+        assert PLACEHOLDER.fullmatch(template[name]), name
     assert OVERRIDES_TEMPLATE in _project_files()       # the leak check below reads it too
     assert ".databricks/" in (DEMO_ROOT.parent.parent / ".gitignore").read_text().splitlines()   # the copy is never committed
 
@@ -1016,15 +1012,17 @@ WORKSPACE_SPECIFIC = {
 
 def test_no_workspace_specific_values_in_committed_files():
     """No host, personal path, email, internal mirror or workspace / dashboard id in any project file,
-    lockfiles included (ids are not checked in lockfiles: their hashes look alike)."""
+    lockfiles included (ids are not checked in lockfiles: their hashes look alike), nor in the
+    repo-root agent files that point to this project (the skill's two copies and AGENTS.md)."""
     paths = [p for p in _project_files() if p != Path(__file__).resolve()]
     assert len(paths) > 60 and DEMO_ROOT / "app" / "uv.lock" in paths and DEMO_ROOT / "app" / "bun.lock" in paths
+    paths += [REPO_ROOT / name for name in (SKILL, SKILL_CLAUDE_COPY, "AGENTS.md")]
     for path in paths:
         for number, line in enumerate(path.read_text().splitlines(), 1):
             for what, pattern in WORKSPACE_SPECIFIC.items():
                 if what == "workspace or dashboard id" and path.suffix in {".lock", ".json"}:
                     continue
-                assert not pattern.search(line), f"{what}: {path.relative_to(DEMO_ROOT)}:{number}: {line.strip()[:100]}"
+                assert not pattern.search(line), f"{what}: {path.relative_to(REPO_ROOT)}:{number}: {line.strip()[:100]}"
 
 
 DASHBOARD = DEMO_ROOT / "dashboards" / "ecg12_afib.lvdash.json"

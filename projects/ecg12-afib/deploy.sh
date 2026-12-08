@@ -10,7 +10,7 @@
 # script and the bundle never disagree about a value.
 #
 # Steps (each one fails loudly and stops the script):
-#   1. prerequisites: apx 0.3.8 (with its bun), uv, Databricks CLI >= 0.286.0, jq, python3, a
+#   1. prerequisites: apx 0.3.8 (with its bun), uv, Databricks CLI >= 1.23.0, jq, python3, a
 #      profile that authenticates and whose workspace_id line, if it has one, is the workspace its
 #      host connects to (else step 6's bundle summary fails), and (unless --skip-embed-allowlist)
 #      that it can read the workspace's dashboard-embedding settings step 9 changes: a caller who
@@ -46,8 +46,9 @@
 #      what an admin must add.
 #
 # Re-running is safe: every step updates in place (SETUP retrains and re-gates the models).
-# Remove it as docs/teardown.md describes: check the schema's owner first; `databricks
-# bundle destroy -t full ...` removes only the jobs, the dashboard and the app.
+# Remove it as docs/teardown.md describes: check the schema's owner first, remove the run history
+# (remove-run-history.sh) before `databricks bundle destroy -t full ...`, which removes only the
+# jobs, the dashboard and the app.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -70,8 +71,8 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
                               endpoint names are workspace-wide, so use a value no other
                               deployment in the workspace uses
   --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs
-                              (default: /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib);
-                              outlives bundle destroy
+                              (default: /Users/<you>/mlflow_experiments/biosignals/
+                              biosignals-ecg12-afib-full-<schema>); outlives bundle destroy
   --app-name NAME             app name (default: ecg12-demo; app names are workspace-wide)
   --viewer-group GROUP        group that may view the dashboard and use the app (default: users)
   --embed-credentials BOOL    true (default, synthetic data only): dashboard viewers query with the
@@ -207,12 +208,13 @@ apx_version=$(apx --version 2>/dev/null | grep -Eo 'apx [0-9]+\.[0-9]+\.[0-9]+[^
 [[ "$apx_version" == "apx 0.3.8" ]] || fail "need apx 0.3.8 exactly, found '${apx_version:-none}'."
 apx bun --version >/dev/null 2>&1 || fail "apx's bun does not run ('apx bun --version'); reinstall apx 0.3.8."
 cli_version=$(databricks --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
-# The oldest CLI with every command and flag used here and in the docs: `bundle validate --strict`
-# is in 0.286.0 and later (dataset_catalog / dataset_schema on dashboard resources, `lakeview
-# publish` sending embed_credentials false, and a public `bundle plan` are older).
-python3 - "$cli_version" <<'PY' || fail "need Databricks CLI >= 0.286.0, found $cli_version."
+# The docs ask for the latest CLI (tested with 1.24.0). 1.23.0 is the oldest this script accepts:
+# an older one stops with "... does not support: deployment_history_shadow" on a bundle folder the
+# workspace's bundle editor has deployed to (every other command and flag used here, such as `bundle
+# validate --strict`, is older).
+python3 - "$cli_version" <<'PY' || fail "need Databricks CLI 1.23.0 or later (use the latest), found $cli_version. Update it: https://docs.databricks.com/aws/en/dev-tools/cli/install"
 import sys
-sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (0, 286, 0) else 1)
+sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (1, 23, 0) else 1)
 PY
 me=$(databricks current-user me -p "$PROFILE" -o json | jq -r '.userName') \
   || fail "profile '$PROFILE' does not authenticate: run 'databricks auth login -p $PROFILE'."

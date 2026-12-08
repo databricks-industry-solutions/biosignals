@@ -120,15 +120,18 @@ def test_bundle_variables_have_no_workspace_defaults():
     assert variables["endpoint_prefix"]["default"] == config.ENDPOINT_PREFIX
     assert "workspace-wide" in variables["endpoint_prefix"]["description"]
     config.endpoint_names(variables["endpoint_prefix"]["default"])          # a valid prefix
-    # One MLflow experiment per deploying identity, in a project subfolder of its home folder, named
-    # after the bundle; no user is hardcoded. The folders need not exist (a service principal may
-    # have no home folder): the notebooks create them before the experiment (tracking.use_experiment,
-    # test_tracking.py).
+    # One MLflow experiment per copy (target and schema), in a project subfolder of the deploying
+    # identity's home folder, named after the bundle; no user is hardcoded. The folders need not
+    # exist (a service principal may have no home folder): the notebooks create them before the
+    # experiment (tracking.use_experiment, test_tracking.py). Not the old shared name, which
+    # remove-run-history.sh never deletes.
     experiment = variables["mlflow_experiment"]["default"]
     assert experiment == (f"/Users/${{workspace.current_user.userName}}/mlflow_experiments/biosignals/"
-                          f"{bundle['bundle']['name']}")
-    assert experiment.replace("${workspace.current_user.userName}", "<id>") == SP_EXPERIMENT.replace(
+                          f"{bundle['bundle']['name']}-${{bundle.target}}-${{var.schema}}")
+    resolved = experiment.replace("${bundle.target}", "no_app").replace("${var.schema}", variables["schema"]["default"])
+    assert resolved.replace("${workspace.current_user.userName}", "<id>") == SP_EXPERIMENT.replace(
         SP_EXPERIMENT.split("/")[2], "<id>")                       # the path the SP tests exercise
+    assert resolved.rpartition("/")[2] != bundle["bundle"]["name"]
     assert "bundle destroy" in variables["mlflow_experiment"]["description"]
     for name, target in bundle["targets"].items():
         assert target["mode"] == "development", name
@@ -306,16 +309,24 @@ RESOLVED_VARS = {"CATALOG": "catalog", "SCHEMA": "schema", "WAREHOUSE_ID": "ware
 PLAN_HINT = ("If you deployed this folder to another workspace before, use a fresh clone or delete "
              ".databricks/bundle/full/")
 # A stand-in for the Databricks CLI, so deploy.sh runs end to end without a workspace. It logs every
-# call, reports version FAKE_CLI_VERSION (default 0.286.0), and resolves the bundle variables as
+# call, reports version FAKE_CLI_VERSION (default 1.24.0), and resolves the bundle variables as
 # the CLI does: --var, then BUNDLE_VAR_<name>, then the variable-overrides file (FAKE_OVERRIDES, the
-# file's JSON), then databricks.yml's defaults (FAKE_DEFAULTS); `bundle validate` fails on a required variable with no value, and writes
-# FAKE_VALIDATE_WARNING to stderr when set. `bundle plan` fails when PLAN_FAILS=1; `apps get` /
+# file's JSON), then databricks.yml's defaults (FAKE_DEFAULTS), with the references in them
+# (${workspace.current_user.userName}, ${bundle.target}, ${var.schema}) filled in; `bundle validate`
+# fails on a required variable with no value, and writes FAKE_VALIDATE_WARNING to stderr when set. `bundle plan` fails when PLAN_FAILS=1; `apps get` /
 # `serving-endpoints get` answer for any name; `bundle summary` names the deployed dashboard
 # FAKE_DASHBOARD_ID (none when it is empty) and fails when SUMMARY_FAILS=1, or, as the CLI's own
 # check does (bundle/config/mutator/initialize_urls.go in github.com/databricks/cli), when the
 # profile's workspace_id line (FAKE_PROFILE_WORKSPACE_ID; no line when unset) is not the id of the
 # workspace its host connects to (FAKE_WORKSPACE_ID); `lakeview publish` fails when PUBLISH_FAILS=1;
 # `apps get` names the service principal FAKE_APP_SP (default sp-1).
+# For remove-run-history.sh: `bundle summary` also names the deployed SETUP job FAKE_SETUP_JOB_ID
+# (default 123; none when empty); `jobs get` answers that job with the mlflow_experiment parameter
+# FAKE_EXPERIMENT, or fails as the CLI does for a deleted job (FAKE_JOB_GONE=1); `experiments
+# search-experiments` finds FAKE_EXPERIMENT as experiment FAKE_EXPERIMENT_ID (nothing when that is
+# empty); `experiments search-runs` returns one run per entry of FAKE_RUN_JOBS (a JSON list: the
+# job id in the run's mlflow.databricks.jobID tag, null for a run without the tag). FAIL_ON names
+# one "<command> <subcommand>" that fails with PERMISSION_DENIED.
 # The app build stand-in logs "app build" to the same log.
 STUB_DATABRICKS = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -324,8 +335,10 @@ with open(os.environ["DATABRICKS_LOG"], "a") as log:
     log.write(" ".join(args) + "\n")
 def out(value):
     print(json.dumps(value))
+if " ".join(args[:2]) == os.environ.get("FAIL_ON"):
+    sys.exit(f"Error: PERMISSION_DENIED: you cannot {' '.join(args[:2])}")
 if args == ["--version"]:
-    print(f"Databricks CLI v{os.environ.get('FAKE_CLI_VERSION', '0.286.0')}")
+    print(f"Databricks CLI v{os.environ.get('FAKE_CLI_VERSION', '1.24.0')}")
 elif args[:2] == ["current-user", "me"]:
     out({"userName": "someone@example.org"})
 elif args[:2] == ["bundle", "validate"]:
@@ -338,8 +351,10 @@ elif args[:2] == ["bundle", "validate"]:
     for name in json.loads(os.environ["FAKE_DEFAULTS"]):
         if name not in values:
             sys.exit(f"Error: no value assigned to required variable {name}.")
-    values = {k: v.replace("${workspace.current_user.userName}", "someone@example.org") if isinstance(v, str) else v
-              for k, v in values.items()}
+    target = args[args.index("-t") + 1] if "-t" in args else "no_app"
+    values = {k: v.replace("${workspace.current_user.userName}", "someone@example.org").replace("${bundle.target}", target)
+              if isinstance(v, str) else v for k, v in values.items()}
+    values = {k: v.replace("${var.schema}", values["schema"]) if isinstance(v, str) else v for k, v in values.items()}
     out({"variables": {k: {"value": v} for k, v in values.items()}}) if "json" in args else print("Validation OK!")
 elif args[:2] == ["bundle", "plan"]:
     if os.environ.get("PLAN_FAILS") == "1":
@@ -355,7 +370,24 @@ elif args[:2] == ["bundle", "summary"]:
     if os.environ.get("SUMMARY_FAILS") == "1":
         sys.exit("Error: failed to load the deployment state")
     dashboard_id = os.environ.get("FAKE_DASHBOARD_ID", "dash-1")
-    out({"resources": {"dashboards": {"ecg12_afib_dashboard": {"id": dashboard_id} if dashboard_id else {}}}})
+    job_id = os.environ.get("FAKE_SETUP_JOB_ID", "123")
+    out({"resources": {"dashboards": {"ecg12_afib_dashboard": {"id": dashboard_id} if dashboard_id else {}},
+                       "jobs": {"ecg12_afib_setup": {"id": job_id} if job_id else {}}}})
+elif args[:2] == ["jobs", "get"]:
+    if os.environ.get("FAKE_JOB_GONE") == "1":
+        sys.exit(f"Error: Job {args[2]} does not exist.")
+    out({"job_id": int(args[2]), "settings": {"parameters": [
+        {"name": "catalog_name", "default": "cat"}, {"name": "mlflow_experiment", "default": os.environ["FAKE_EXPERIMENT"]}]}})
+elif args[:2] == ["experiments", "search-experiments"]:
+    found = os.environ.get("FAKE_EXPERIMENT_ID", "")
+    out([{"experiment_id": found, "name": os.environ["FAKE_EXPERIMENT"], "lifecycle_stage": "active"}] if found else [])
+elif args[:2] == ["experiments", "search-runs"]:
+    out([{"info": {"run_id": f"run-{i}"},
+          "data": {"tags": [{"key": "mlflow.source.type", "value": "JOB"}]
+                   + ([{"key": "mlflow.databricks.jobID", "value": job}] if job else [])}}
+         for i, job in enumerate(json.loads(os.environ.get("FAKE_RUN_JOBS", "[]")))])
+elif args[:2] == ["experiments", "delete-experiment"]:
+    pass
 elif args[:2] == ["lakeview", "publish"]:
     if os.environ.get("PUBLISH_FAILS") == "1":
         sys.exit("Error: PERMISSION_DENIED: cannot publish")
@@ -395,15 +427,16 @@ def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=N
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
-@pytest.mark.parametrize("version, ok", [("0.285.0", False), ("0.286.0", True), ("1.20.0", True)])
+@pytest.mark.parametrize("version, ok", [("0.286.0", False), ("1.22.9", False), ("1.23.0", True), ("1.24.0", True)])
 def test_deploy_script_needs_the_cli_version_of_every_command_it_runs(tmp_path, version, ok):
-    """The oldest CLI with every command and flag deploy.sh runs is 0.286.0, the first with `bundle
-    validate --strict`; an older one stops the script in step 1, before the app build."""
+    """deploy.sh needs CLI 1.23.0 or later (older ones stop with "... does not support:
+    deployment_history_shadow" on a folder the workspace's bundle editor deployed); an older one
+    stops the script in step 1, before the app build."""
     result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", env={"FAKE_CLI_VERSION": version})
     if ok:
         assert result.returncode == 0, result.stderr
     else:
-        assert result.returncode == 1 and f"need Databricks CLI >= 0.286.0, found {version}" in result.stderr, result.stderr
+        assert result.returncode == 1 and f"need Databricks CLI 1.23.0 or later (use the latest), found {version}" in result.stderr, result.stderr
         assert "app build" not in calls and "==> 2/9" not in result.stdout
 
 
@@ -593,8 +626,8 @@ def test_republish_sends_embed_credentials_true_and_false_on_the_wire(tmp_path):
     the request body carries embed_credentials as given, false included (CLI 0.280.0's
     --embed-credentials=false sent no embed_credentials at all, and the API's default is true),
     and the resolved warehouse."""
-    if _installed_cli_version() < Version("0.286.0"):
-        pytest.skip("installed Databricks CLI is older than deploy.sh's 0.286.0")
+    if _installed_cli_version() < Version("1.23.0"):
+        pytest.skip("installed Databricks CLI is older than deploy.sh's 1.23.0")
     publishes = []
     for embed in (True, False):
         overrides = {"catalog": "cat", "warehouse_id": "file_wh", "embed_credentials": embed}
@@ -701,6 +734,93 @@ def test_deploy_script_stops_on_a_flag_with_no_value(tmp_path, flags, flag):
     assert result.returncode == 2, result.stderr
     assert f"ERROR: {flag} needs a value" in result.stderr, result.stderr
     assert calls == [] and "==> 1/9" not in result.stdout
+
+
+# remove-run-history.sh: the experiment this copy's SETUP job logs to (per copy since the default
+# names the target and schema) and the name every copy shared before.
+OWN_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib-no_app-biosignals"
+SHARED_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib"
+
+
+def _run_remove_run_history(tmp_path, *flags, **fake):
+    """remove-run-history.sh on a copy of itself with the CLI stand-in. `fake` sets the stand-in's
+    FAKE_* / FAIL_ON environment (FAKE_EXPERIMENT defaults to OWN_EXPERIMENT, FAKE_EXPERIMENT_ID to
+    exp-1, FAKE_RUN_JOBS to two runs of job 123, the stand-in's SETUP job). Returns (result, CLI
+    calls)."""
+    root, bin_dir = tmp_path / "project", tmp_path / "bin"
+    for path, text in ((bin_dir / "databricks", STUB_DATABRICKS),
+                       (root / "remove-run-history.sh", (DEMO_ROOT / "remove-run-history.sh").read_text())):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+    log = tmp_path / "databricks.log"
+    log.write_text("")
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin:{Path(shutil.which('jq')).parent}:{Path(sys.executable).parent}",
+           "HOME": str(tmp_path), "DATABRICKS_LOG": str(log), "FAKE_EXPERIMENT": OWN_EXPERIMENT,
+           "FAKE_EXPERIMENT_ID": "exp-1", "FAKE_RUN_JOBS": '["123", "123"]', **fake}
+    result = subprocess.run(["bash", str(root / "remove-run-history.sh"), *(flags or ("-t", "no_app", "-p", "prof"))],
+                            capture_output=True, text=True, env=env, timeout=60, check=False)
+    return result, log.read_text().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+def test_remove_run_history_deletes_the_experiment_of_this_copys_setup_job(tmp_path):
+    """The normal case: the deployed SETUP job's experiment, every run made by that job, is deleted;
+    the script prints its id and the restore command. The path comes from the deployed job, and the
+    --var values reach `bundle summary`."""
+    result, calls = _run_remove_run_history(tmp_path, "-t", "no_app", "-p", "my prof", "--var", "catalog=cat")
+    assert result.returncode == 0, result.stderr
+    assert calls[0] == "bundle summary -t no_app --var catalog=cat -o json -p my prof"
+    assert calls[1] == "jobs get 123 -p my prof -o json"
+    assert f"name = '{OWN_EXPERIMENT}'" in calls[2] and "--view-type ACTIVE_ONLY" in calls[2]
+    assert '"experiment_ids":["exp-1"]' in calls[3] and '"run_view_type":"ALL"' in calls[3]
+    assert calls[4:] == ["experiments delete-experiment exp-1 -p my prof"]
+    assert f"Deleted this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 2 runs)." in result.stdout
+    assert "databricks experiments restore-experiment exp-1 -p my\\ prof" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("fake, message", [
+    ({"FAKE_EXPERIMENT": SHARED_EXPERIMENT}, "Kept your run history: other copies may use it"),
+    ({"FAKE_EXPERIMENT": "/Users/someone@example.org/biosignals-ecg12-afib"}, "Kept your run history: other copies may use it"),
+    ({"FAKE_RUN_JOBS": '["123", "456"]'}, "has runs that this copy's SETUP job (123) did not make: run-1."),
+    ({"FAKE_RUN_JOBS": '["123", null]'}, "has runs that this copy's SETUP job (123) did not make: run-1."),
+    ({"FAKE_SETUP_JOB_ID": ""}, "Kept your run history: this copy's SETUP job (target no_app) is not deployed"),
+    ({"FAKE_JOB_GONE": "1"}, "Kept your run history: this copy's SETUP job (123) no longer exists"),
+    ({"FAKE_EXPERIMENT": "/Users/o'brien@example.org/x/y"}, "Kept your run history: its name has a quote in it"),
+    ({"FAKE_EXPERIMENT_ID": ""}, f"No run history to remove: {OWN_EXPERIMENT} does not exist (or was already deleted)."),
+    ({"FAKE_RUN_JOBS": "[]"}, f"No run history to remove: {OWN_EXPERIMENT} has no runs. Left as it is."),
+])
+def test_remove_run_history_keeps_what_may_not_be_this_copys(tmp_path, fake, message):
+    """When it is not sure the experiment is this copy's alone (the old shared name, a run of another
+    job or of none, no deployed SETUP job), or there is nothing to delete, the script deletes nothing,
+    says why and ends without an error, so the teardown goes on. Where it cannot check, it says how to
+    delete by hand."""
+    result, calls = _run_remove_run_history(tmp_path, **fake)
+    assert result.returncode == 0, result.stderr
+    assert message in result.stdout, result.stdout
+    assert not [c for c in calls if c.startswith("experiments delete-experiment")]
+    if message.startswith("Kept"):
+        assert "To delete it by hand: open Experiments in the workspace" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("fail_on", ["bundle summary", "jobs get", "experiments search-experiments",
+                                     "experiments search-runs", "experiments delete-experiment"])
+def test_remove_run_history_stops_with_databricks_message_on_an_error(tmp_path, fail_on):
+    """Any other failure (here PERMISSION_DENIED) stops the script with Databricks' message, and no
+    later call is made."""
+    result, calls = _run_remove_run_history(tmp_path, FAIL_ON=fail_on)
+    assert result.returncode == 1, result.stdout
+    assert "PERMISSION_DENIED" in result.stderr and "Nothing was deleted." in result.stderr, result.stderr
+    assert calls[-1].startswith(fail_on) and "Deleted" not in result.stdout
+
+
+@pytest.mark.parametrize("flags", [("-p", "prof"), ("-t", "no_app"), ("-t", "no_app", "-p"), ("-t", "no_app", "-p", "prof", "--bad")])
+def test_remove_run_history_needs_its_target_and_profile(tmp_path, flags):
+    """Without -t and -p (or with an unknown argument) the script stops before any CLI call."""
+    result, calls = _run_remove_run_history(tmp_path, *flags)
+    assert result.returncode == 2 and "ERROR:" in result.stderr and calls == []
 
 
 def test_remove_after_tags_the_jobs_with_no_date_committed():

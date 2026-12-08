@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Deletes the run history (the MLflow experiment) of ONE copy of the demo: a step of the full
+# teardown in docs/teardown.md, run BEFORE `databricks bundle destroy`, because it reads the
+# experiment's path from the SETUP job this copy deployed (its `mlflow_experiment` job parameter),
+# not from the local settings.
+#
+#   ./remove-run-history.sh -t <no_app|full> -p <profile> [--var name=value ...]
+#
+# (--var: the same values as your other bundle commands; not needed with a settings file.)
+#
+# It deletes the experiment only when it is sure the experiment belongs to this copy alone. Otherwise
+# it keeps it, says why, and ends without an error, so the teardown can go on:
+#   - this copy's SETUP job is not deployed (any more): kept; prints how to delete it by hand
+#   - the path is the old shared name, .../biosignals-ecg12-afib (before each copy had its own
+#     experiment, every copy of a user logged there): kept, other copies may use it
+#   - a run in it was not made by this SETUP job: kept. MLflow tags every run started inside a
+#     Databricks job with that job's id (tag mlflow.databricks.jobID,
+#     mlflow/tracking/context/databricks_job_context.py in github.com/mlflow/mlflow); a run with
+#     another id, or with none (started by hand), may be someone else's
+#   - no such experiment, or it has no runs: nothing to delete
+# Any other failure (for example no permission) stops the script with Databricks' message, with
+# nothing deleted. A deleted experiment can be restored for a limited time; the script prints the
+# command.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+usage() {
+  cat <<'USAGE'
+Usage: ./remove-run-history.sh -t TARGET -p PROFILE [--var name=value ...]
+
+  -t, --target TARGET     the copy's bundle target: no_app or full
+  -p, --profile PROFILE   Databricks CLI profile of its workspace (~/.databrickscfg)
+  --var name=value        a bundle variable, as on your other bundle commands (repeatable; not
+                          needed when the settings are in .databricks/bundle/TARGET/variable-overrides.json)
+  -h, --help              show this help
+USAGE
+}
+
+TARGET="" PROFILE=""
+BUNDLE_VARS=()
+need_value() {
+  [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "ERROR: $1 needs a value" >&2; usage >&2; exit 2; }
+}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -t|--target) need_value "$@"; TARGET="$2"; shift 2 ;;
+    -p|--profile) need_value "$@"; PROFILE="$2"; shift 2 ;;
+    --var) need_value "$@"; BUNDLE_VARS+=(--var "$2"); shift 2 ;;
+    --var=*) BUNDLE_VARS+=("$1"); shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "ERROR: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
+  esac
+done
+[[ -n "$TARGET" && -n "$PROFILE" ]] || { echo "ERROR: give both -t and -p" >&2; usage >&2; exit 2; }
+for cmd in databricks jq; do
+  command -v "$cmd" >/dev/null || { echo "ERROR: '$cmd' is not on PATH (docs/quickstart.md, step 1)." >&2; exit 2; }
+done
+
+fail() { echo "ERROR: $*" >&2; echo "Nothing was deleted." >&2; exit 1; }
+keep() { echo "Kept your run history: $*"; exit 0; }
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+# Runs a Databricks CLI command, its reply on stdout; on failure, fails with Databricks' message.
+cli() {
+  databricks "$@" -p "$PROFILE" 2>"$err" || fail "databricks $1 $2 failed. Databricks says: $(cat "$err")"
+}
+profile_arg=$(printf '%q' "$PROFILE")
+by_hand="To delete it by hand: open Experiments in the workspace, find this copy's experiment (by default /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>), check that its runs are only this copy's, and delete it there."
+
+# 1. This copy's SETUP job, from the deployment's state.
+summary=$(cli bundle summary -t "$TARGET" ${BUNDLE_VARS[@]+"${BUNDLE_VARS[@]}"} -o json)
+job_id=$(jq -r '.resources.jobs.ecg12_afib_setup.id // empty' <<<"$summary")
+[[ -n "$job_id" ]] || keep "this copy's SETUP job (target $TARGET) is not deployed, so there is no way to tell which run history is this copy's. $by_hand"
+if ! job=$(databricks jobs get "$job_id" -p "$PROFILE" -o json 2>"$err"); then
+  grep -qiE 'does not exist|RESOURCE_DOES_NOT_EXIST' "$err" \
+    && keep "this copy's SETUP job ($job_id) no longer exists, so there is no way to tell which run history is this copy's. $by_hand"
+  fail "could not read this copy's SETUP job $job_id. Databricks says: $(cat "$err")"
+fi
+
+# 2. The experiment that job logs to, as deployed.
+experiment=$(jq -r '[.settings.parameters[]? | select(.name == "mlflow_experiment") | .default] | first // empty' <<<"$job")
+[[ -n "$experiment" ]] || fail "this copy's SETUP job $job_id has no mlflow_experiment parameter."
+[[ "${experiment##*/}" != "biosignals-ecg12-afib" ]] \
+  || keep "other copies may use it ($experiment is the name every copy shared before each copy got its own). $by_hand"
+[[ "$experiment" != *"'"* ]] || keep "its name has a quote in it ($experiment), which this script does not handle. $by_hand"
+
+# 3. Find it (deleted ones are not listed).
+found=$(cli experiments search-experiments --filter "name = '$experiment'" --view-type ACTIVE_ONLY -o json)
+experiment_id=$(jq -r --arg name "$experiment" \
+  '(if type == "array" then . else (.experiments // []) end) | map(select(.name == $name)) | first | .experiment_id // empty' <<<"$found")
+if [[ -z "$experiment_id" ]]; then
+  echo "No run history to remove: $experiment does not exist (or was already deleted)."
+  exit 0
+fi
+
+# 4. Its runs, deleted ones included: every one must come from this copy's SETUP job.
+runs=$(cli experiments search-runs --json "$(jq -cn --arg id "$experiment_id" '{experiment_ids: [$id], run_view_type: "ALL"}')" -o json)
+runs=$(jq -c 'if type == "array" then . else (.runs // []) end' <<<"$runs")
+count=$(jq length <<<"$runs")
+if [[ "$count" -eq 0 ]]; then
+  echo "No run history to remove: $experiment has no runs. Left as it is."
+  exit 0
+fi
+others=$(jq -r --arg job "$job_id" \
+  '[.[] | select(([.data.tags[]? | select(.key == "mlflow.databricks.jobID") | .value] | first) != $job) | .info.run_id] | join(", ")' <<<"$runs")
+[[ -z "$others" ]] \
+  || keep "$experiment has runs that this copy's SETUP job ($job_id) did not make: $others. They may be someone else's, or from an earlier copy. $by_hand"
+
+# 5. Delete it.
+cli experiments delete-experiment "$experiment_id" >/dev/null
+echo "Deleted this copy's run history: $experiment (experiment id $experiment_id, $count runs)."
+echo "To restore it (possible for a limited time):"
+echo "  databricks experiments restore-experiment $experiment_id -p $profile_arg"

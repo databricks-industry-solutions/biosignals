@@ -6,8 +6,8 @@ its release.
 
 ## [Unreleased]
 
-Docs, an agent skill, and a check of the settings template. No change to notebooks, jobs or
-models.
+Docs, an agent skill, a check of the settings template, one run history per copy, and a script
+that deletes it in a full teardown. No change to how the notebooks or models work.
 
 ### Added
 - **[Adapt it to your own project](docs/adapt.md)**, a new page: fork and branch, what you can change
@@ -20,8 +20,11 @@ models.
 - **[Windows setup](docs/windows-setup.md)**, a new page: the one-time setup, Ubuntu in WSL.
 - **[Teardown](docs/teardown.md)**: starting fresh without a full teardown, and finding every schema a
   deployment wrote to.
-- **[Configuration](docs/configuration.md)**: what has to differ between two deployments, and which
-  characters each name allows.
+- **[Configuration](docs/configuration.md)**: what has to differ between two people's copies, and
+  which characters each name allows.
+- **`remove-run-history.sh`**: the [full teardown](docs/teardown.md#full-teardown) now deletes this
+  copy's run history (its MLflow experiment), but only when every run in it came from this copy's
+  SETUP job; otherwise it keeps it and says why. It prints the command to restore it.
 
 ### Changed
 - **Shorter, plainer docs**: each fact sits on one page, linked from the others; acronyms are spelled
@@ -34,6 +37,24 @@ models.
   settings; a continuous integration (CI) check now confirms that a copy of it changes nothing but
   those two.
 - **Naming**: the endpoints' request logging is called AI Gateway (legacy), as in Databricks' docs.
+- **One run history per copy**: the default `mlflow_experiment` now names the target and schema,
+  `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>`. A copy
+  deployed before keeps the old shared name until it is deployed again; it then starts a new, empty
+  run history (the old one stays under the old name).
+- **One copy of the demo at a time**: the docs no longer describe a second copy side by side; to
+  change names or start over, remove the copy first. Side by side is planned in
+  [issue #10](https://github.com/databricks-industry-solutions/biosignals/issues/10).
+- **Databricks CLI**: the docs ask for the latest (tested with 1.24.0); `deploy.sh` now needs 1.23.0
+  or later (was 0.286.0); the CI check uses 1.24.0.
+- **jq** is needed for both paths: the teardown uses it.
+- **Path 2 settings**: the docs say the `full` target needs its own settings file, in
+  `.databricks/bundle/full/`.
+- **First `bundle plan`**: the docs say it should list only things to create, and to stop if it
+  lists anything to change, recreate or delete.
+- **Teardown** ends by removing this copy's bundle folder, and runs no `bundle` command after
+  `bundle destroy`.
+- **`app_name`**: [Configuration](docs/configuration.md) says changing it on a deployed `full` target
+  deletes the old app and creates a new one, with a new address.
 
 ### Fixed
 - The Other class's heart rate is 110–160 bpm ([Model lifecycle](docs/model-lifecycle.md) said 100–160).
@@ -41,6 +62,8 @@ models.
   3.0.0).
 - With `embed_credentials: false`, dashboard viewers need no warehouse permission
   ([Dashboard](docs/dashboard.md) said `CAN_USE`).
+- `bundle validate` and `bundle plan` add an empty bundle folder in the workspace (the docs said they
+  change nothing).
 
 ## 2026-12-01 — AI Runtime 6, faster endpoint start, quickstart ([#8](https://github.com/databricks-industry-solutions/biosignals/pull/8))
 

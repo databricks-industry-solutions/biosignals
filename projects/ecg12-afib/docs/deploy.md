@@ -2,8 +2,9 @@
 
 [← ecg12-afib README](../README.md)
 
-**Before you start:** the commands on this page need the Databricks command-line interface (CLI)
-0.286.0 or later and a logged-in profile; Path 2 also needs apx and uv. The [quickstart](quickstart.md)
+**Before you start:** the commands on this page need the latest Databricks command-line interface
+(CLI) (tested with 1.24.0; [install](https://docs.databricks.com/aws/en/dev-tools/cli/install) or [update](https://docs.databricks.com/aws/en/dev-tools/cli/install#update)), `jq` and a logged-in profile;
+Path 2 also needs apx and uv. The [quickstart](quickstart.md)
 installs them and logs you in ([Step 1](quickstart.md#step-1-install-the-tools-once),
 [Step 2](quickstart.md#step-2-log-in-to-your-workspace-once)). Commands are for macOS or Linux; on
 Windows, do the [Windows setup](windows-setup.md) first.
@@ -47,7 +48,10 @@ databricks bundle summary -p <profile> -o json | jq -r '.resources.dashboards.ec
 databricks lakeview publish <dashboard-id> --json '{"embed_credentials": true, "warehouse_id": "<id>"}' -p <profile>
 ```
 
-- `plan` shows what `deploy` will add, change or delete, without changing anything.
+- `validate` and `plan` change none of your resources (they only add an empty bundle folder in your
+  workspace). `plan` shows what `deploy` will add, change or delete. On a first setup it lists only
+  things to create (`0 to change, 0 to delete`). If it lists anything to change, recreate or delete,
+  stop: an earlier copy is still there. Remove it first ([Teardown](teardown.md)).
 - The last two commands publish the dashboard again after DAILY, with the profile you deployed
   with, so its Ask Genie works. Keep `embed_credentials` in the JSON (JavaScript Object Notation)
   body, `false` if you set it to `false` ([Dashboard](dashboard.md), Ask Genie).
@@ -58,11 +62,16 @@ databricks lakeview publish <dashboard-id> --json '{"embed_credentials": true, "
 ### Path 2: everything, including the app
 
 **Prerequisites:** [apx](https://github.com/databricks-solutions/apx) **0.3.8** exactly,
-[uv](https://docs.astral.sh/uv/), the Databricks CLI 0.286.0 or later, `jq`, `python3`, and a CLI
-profile for your workspace (`databricks auth login -p <profile>`).
+[uv](https://docs.astral.sh/uv/), the latest Databricks CLI (tested with 1.24.0), `jq`, `python3`,
+and a CLI profile for your workspace (`databricks auth login -p <profile>`).
 
-Moving an existing `no_app` setup to `full`? Cleanest: tear it down first ([Teardown](teardown.md)),
-then deploy `full` fresh with `deploy.sh`; SETUP retrains the models.
+Moving an existing `no_app` setup to `full`? Run one copy at a time: tear it down first
+([Teardown](teardown.md)), then deploy `full` fresh with `deploy.sh`; SETUP retrains the models.
+
+**Settings file:** Path 2 reads only `.databricks/bundle/full/variable-overrides.json`, not the
+`no_app` one. Make it from the template as for Path 1, with `full` in place of `no_app`
+([Variables in a file](configuration.md#variables-in-a-file-instead-of-command-line-flags)), or
+give the values as flags or `BUNDLE_VAR_` variables, as below.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
@@ -114,8 +123,7 @@ the bundle editor ([Collaborate on bundles in the workspace](https://docs.databr
 Path 2 can't, because this repo's app is built on your computer first. Other apps can be built on
 Databricks itself ([Get started with Databricks Apps](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/get-started)).
 Deploy each deployment from one place: whichever deploys last sets what the jobs run
-([Where to edit](adapt.md#where-to-edit)). After a deploy from the workspace, use Databricks CLI
-1.23.0 or later for CLI deploys.
+([Where to edit](adapt.md#where-to-edit)).
 
 Changing the code? See [Adapt it to your own project](adapt.md).
 

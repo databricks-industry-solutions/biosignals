@@ -12,8 +12,8 @@ command, export `BUNDLE_VAR_<name>`, or set them once in a file (below). How to 
 | `warehouse_id` | **yes** | — | SQL (Structured Query Language) warehouse the dashboard runs on |
 | `schema` | no | `biosignals` | Unity Catalog schema (jobs: `schema_name`; dashboard: `dataset_schema`; app: `ECG_DEMO_REACT_UC_SCHEMA`); `01_` creates it if needed. Letters, digits and underscores only. **One schema per deployment** (below) |
 | `endpoint_prefix` | no | `bio_ecg12` | Prefix of the two serving endpoints, `<endpoint_prefix>_arr` and `<endpoint_prefix>_afib` (letters, digits, `_`, `-`; SETUP job: `endpoint_prefix`; app: `ECG_DEMO_REACT_ENDPOINT_PREFIX`). Endpoint names are workspace-wide: use a value no other deployment in your workspace uses |
-| `mlflow_experiment` | no | `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib` | MLflow experiment (absolute workspace path) of every SETUP-job run: training (`02_`, `03_`) and the validation gate (`04_`) (SETUP job: `mlflow_experiment`). Outlives `bundle destroy`; [Where the MLflow runs go](#where-the-mlflow-runs-go) |
-| `app_name` | no | `ecg12-demo` | Name of the Databricks App (`full` target). Lowercase letters, digits and hyphens, at most 30 characters. Override it if that name is already taken in your workspace (app names are workspace-wide) |
+| `mlflow_experiment` | no | `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>` | MLflow experiment (absolute workspace path) of every SETUP-job run: training (`02_`, `03_`) and the validation gate (`04_`) (SETUP job: `mlflow_experiment`). Outlives `bundle destroy`; [Where the MLflow runs go](#where-the-mlflow-runs-go) |
+| `app_name` | no | `ecg12-demo` | Name of the Databricks App (`full` target). Lowercase letters, digits and hyphens, at most 30 characters. Override it if that name is already taken in your workspace (app names are workspace-wide). Changing it on a deployed `full` target deletes the old app and creates a new one, with a new address ([Redeploying after a change](adapt.md#redeploying-after-a-change)) |
 | `viewer_group` | no | `users` | Group granted `CAN_READ` on the dashboard and `CAN_USE` on the app |
 | `embed_credentials` | no | `true` | `true`: the published dashboard runs every viewer's queries with the deploying identity's credentials (fine for this synthetic data only). **Set `false` if you adapt the project to real data**, and grant the viewers access ([Dashboard](dashboard.md)) |
 | `remove_after` | no | empty | Expiry date `YYYY-MM-DD`, set on both jobs and both serving endpoints as the tag `removeAfter`; [Expiry tag](#expiry-tag-removeafter) |
@@ -40,15 +40,18 @@ databricks bundle validate --strict -t no_app -p <profile>
   never committed (`.gitignore`); each copy of the repository (a local clone, a workspace Git
   folder) has its own. The variables file is the only file to edit there: the CLI manages the rest.
 - **One settings file per target.** `.databricks/bundle/no_app/variable-overrides.json` applies only
-  to `no_app`, and `.databricks/bundle/full/variable-overrides.json` only to `full`.
+  to `no_app`, and `.databricks/bundle/full/variable-overrides.json` only to `full`. For Path 2
+  (`full`), make the file in `.databricks/bundle/full/`: with only the `no_app` one,
+  `bundle validate -t full` stops with `no value assigned to required variable catalog`.
 - **Precedence.** A `--var` flag wins over a `BUNDLE_VAR_<name>` environment variable, and both win
   over the file; the file wins over a target's `variables` in `databricks.yml` and over the defaults
   ([bundle variables](https://docs.databricks.com/aws/en/dev-tools/bundles/variables)).
 - **The template holds only the two required settings.** Fill in its placeholders, `<catalog>` and
   `<warehouse-id>`. Add an optional key from the table above only when you change it, so the rest
-  keep following the repo's defaults. A deployment next to another one adds at least `schema` and
-  `endpoint_prefix` (and `app_name` for `full`)
-  ([One schema per deployment](#one-schema-per-deployment)).
+  keep following the repo's defaults.
+- **Run one copy of the demo at a time.** To change its names or start over, remove it first
+  ([Teardown](teardown.md)), then set it up again. A second copy side by side is planned in
+  [issue #10](https://github.com/databricks-industry-solutions/biosignals/issues/10).
 - **Values only, never the workspace or a secret:** no host, profile, token or password belongs in
   the file.
 - **`deploy.sh` reads the same file** (in `.databricks/bundle/full/`); its flags win over it. With
@@ -56,22 +59,22 @@ databricks bundle validate --strict -t no_app -p <profile>
 
 ## One schema per deployment
 
-**Give every deployment its own schema** (`--var schema=<schema>`) **and its own `endpoint_prefix`.**
-Each target (`no_app`, `full`), person and workspace is its own deployment. What has to differ
-between two deployments:
+**Each person runs one copy of the demo at a time** (on one target, `no_app` or `full`). When
+several people deploy in one workspace, **give every person's copy its own schema**
+(`--var schema=<schema>`) **and its own `endpoint_prefix`.** What has to differ between two
+people's copies:
 
 | What | Same catalog | Different catalogs | Different workspaces sharing a metastore |
 |---|---|---|---|
 | `schema` (its tables and registered models) | must differ | can be the same | must differ, unless the catalog does |
 | `endpoint_prefix` | must differ | must differ | can be the same |
 | `app_name` (`full`) | must differ | must differ | can be the same |
-| User or target | must differ | must differ | separate already |
 
 **Simplest way, when several people deploy in one workspace:** each picks a short suffix for every
 name, for example `--var schema=biosignals_<you> --var endpoint_prefix=bio_ecg12_<you>
---var app_name=ecg12-demo-<you>` (`app_name`: `full` target only). Each person's jobs and dashboard
-are already their own (their names start with `[dev <user>]`). Use the same pattern to move a
-deployment to a new catalog or schema ([Redeploying after a change](adapt.md#redeploying-after-a-change)).
+--var app_name=ecg12-demo-<you>` (`app_name`: `full` target only). Each person's jobs, dashboard
+and run history are already their own (their names start with `[dev <user>]`, and the run history
+is in the person's home folder).
 
 The names allow different characters, so use `_` in the schema and endpoint prefix, `-` in the app
 name:
@@ -86,15 +89,17 @@ name:
   in the schema, as `<catalog>.<schema>.bio_ecg12_arr` and `<catalog>.<schema>.bio_ecg12_afib`, so
   two deployments in one schema would overwrite each other's data and models.
 - **Endpoints and apps:** names are workspace-wide, whatever the catalog.
-- **User or target:** the bundle's folder,
+- **Jobs and dashboard:** the bundle's folder,
   `/Workspace/Users/<you>/.bundle/biosignals-ecg12-afib/<target>/`, not the catalog or schema,
-  decides which jobs and dashboard a deploy updates.
-- **MLflow runs:** a user's deployments share one experiment unless you set `mlflow_experiment`
+  decides which jobs and dashboard a deploy updates. Changing the names in your settings does not
+  make a second copy: the next deploy changes your copy's jobs and dashboard, and (`full`) replaces
+  its app.
+- **MLflow runs:** each copy has its own experiment, named after its target and schema
   ([Where the MLflow runs go](#where-the-mlflow-runs-go)).
 
 Both targets use `mode: development` (job and dashboard names get a `[dev <user>]` prefix,
-schedules deploy paused); there is no dev/prod split. To switch target in the same schema, remove
-the first deployment completely ([Teardown](teardown.md)), or give the second its own `schema`.
+schedules deploy paused); there is no dev/prod split. To switch target, remove your copy completely
+first ([Teardown](teardown.md)), then deploy the other target.
 
 **If two deployments meet, the jobs stop** instead of overwriting each other: SETUP or DAILY with
 "… belongs to another deployment of this demo … Set the bundle variable `schema` to a schema no
@@ -105,13 +110,14 @@ yet") until SETUP has run. More: [Safeguards between deployments](architecture.m
 ## Where the MLflow runs go
 
 Every MLflow run of the SETUP job (training in `02_` and `03_`, the gate in `04_`) goes to **one
-experiment**, the `mlflow_experiment` variable. Its default,
-`/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib`,
-needs no edit in any workspace. SETUP creates it if missing; `bundle destroy` leaves it, with its
-run history. By default all your deployments share it.
+experiment per copy**, the `mlflow_experiment` variable. Its default,
+`/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib-${bundle.target}-${var.schema}`
+(for example `.../biosignals-ecg12-afib-no_app-biosignals`), needs no edit in any workspace. SETUP
+creates it if missing; `bundle destroy` leaves it, with its run history; a
+[full teardown](teardown.md#full-teardown) deletes it. A copy deployed before this default
+existed keeps logging to the old shared `.../biosignals-ecg12-afib` until it is deployed again.
 
-To keep a deployment's runs separate, or share one experiment with your team, point the variable
-elsewhere: `--var mlflow_experiment=/Shared/<folder>/<name>`, `deploy.sh --mlflow-experiment <path>`,
+To share one experiment with your team, point the variable elsewhere: `--var mlflow_experiment=/Shared/<folder>/<name>`, `deploy.sh --mlflow-experiment <path>`,
 or `"mlflow_experiment"` in `variable-overrides.json`. The path must be inside a folder, which SETUP
 creates if missing. The deployer needs permission to create that folder, or `CAN_EDIT` on an
 experiment someone else created; without it SETUP stops before any training.

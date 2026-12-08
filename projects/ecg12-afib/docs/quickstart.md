@@ -17,7 +17,7 @@ scores one simulated day. Pick a path (the names match [Deploy](deploy.md)):
 | | **Path 1: jobs and dashboard** | **Path 2: everything, including the app** |
 |---|---|---|
 | You get | 2 [jobs](https://docs.databricks.com/aws/en/jobs/), 2 [serving endpoints](https://docs.databricks.com/aws/en/machine-learning/model-serving/), the [dashboard](https://docs.databricks.com/aws/en/dashboards/) | all of Path 1, plus the [Databricks App](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/) |
-| Tools (step 1) | Databricks CLI (command-line interface), Git | also jq, Python 3, uv, apx |
+| Tools (step 1) | Databricks CLI (command-line interface), Git, jq | also Python 3, uv, apx |
 
 - **Terms:** the *[Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/tutorial)* acts in your workspace as you; a
   *[profile](https://docs.databricks.com/aws/en/dev-tools/cli/profiles)* is its saved login; a *SQL (Structured Query Language) warehouse* runs the dashboard.
@@ -25,16 +25,16 @@ scores one simulated day. Pick a path (the names match [Deploy](deploy.md)):
   (graphics processing unit); permission to create serving endpoints (and, for Path 2, apps); `CAN_USE`
   on a SQL warehouse; rights to install software on your computer.
 - **Time and cost:** 15–20 minutes, then 30–60 while SETUP runs; billable until step 8.
-- The two paths are separate deployments: to move from Path 1 to Path 2, remove the first (step 8)
-  or give the second its own `--schema` and `--endpoint-prefix`.
+- **One copy at a time:** run one copy of the demo, on one path. To move from Path 1 to Path 2, or to
+  change its names, remove it first (step 8), then set it up again.
 
 ## Step 1. Install the tools (once)
 
 | Tool | Path | Install page |
 |---|---|---|
-| Databricks CLI 0.286.0 or later | 1, 2 | [Install the Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) |
+| The latest Databricks CLI (tested with 1.24.0) | 1, 2 | [Install](https://docs.databricks.com/aws/en/dev-tools/cli/install) or [update](https://docs.databricks.com/aws/en/dev-tools/cli/install#update) the Databricks CLI |
 | Git | 1, 2 | [git-scm.com/downloads](https://git-scm.com/downloads) |
-| jq | 2 (optional for 1) | [jqlang.org/download](https://jqlang.org/download/) |
+| jq | 1, 2 | [jqlang.org/download](https://jqlang.org/download/) |
 | Python 3 | 2 | [python.org/downloads](https://www.python.org/downloads/) (often already installed on Linux) |
 | uv | 2 | [uv installation](https://docs.astral.sh/uv/getting-started/installation/) |
 | [apx](https://github.com/databricks-solutions/apx) **0.3.8 exactly** | 2 | the line below |
@@ -52,10 +52,10 @@ rename it `apx`, run `chmod +x apx` and move it to `~/.local/bin`.
 Reopen the terminal, then check:
 
 ```bash
-databricks --version     # 0.286.0 or later
+databricks --version     # the latest (tested with 1.24.0)
 git --version
-# Path 2 also:
 jq --version
+# Path 2 also:
 python3 --version
 uv --version
 apx --version            # must print apx 0.3.8
@@ -111,10 +111,13 @@ databricks bundle run ecg12_afib_setup -t no_app -p <profile> --var catalog=<cat
 databricks bundle run ecg12_afib_daily -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id>
 ```
 
-`validate` and `plan` change nothing; the `run` lines run SETUP (30–60 minutes) and one DAILY day.
+`validate` and `plan` change none of your resources (they only add an empty bundle folder in your
+workspace). On a first setup, `plan` lists only things to create (`0 to change, 0 to delete`). If it
+lists anything to change, recreate or delete, stop: an earlier copy is still there. Remove it first
+([Teardown](teardown.md)). The `run` lines run SETUP (30–60 minutes) and one DAILY day.
+
 Then publish the dashboard again, with the same profile, so **Ask Genie** works
-([why](dashboard.md)). The first line prints `<dashboard-id>` (without `jq`, copy it from the
-dashboard's web address, after `/dashboardsv3/`):
+([why](dashboard.md)). The first line prints `<dashboard-id>`:
 
 ```bash
 databricks bundle summary -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id> -o json | jq -r '.resources.dashboards.ecg12_afib_dashboard.id'
@@ -133,6 +136,9 @@ settings file there? Skip the copy line: it would replace yours.
 mkdir -p .databricks/bundle/no_app
 cp variable-overrides.example.json .databricks/bundle/no_app/variable-overrides.json
 ```
+
+Path 2 reads its own settings file, in `.databricks/bundle/full/`: to use a file there, make it the
+same way with `full` in place of `no_app` in both lines.
 
 ### Path 2: everything, including the app
 
@@ -192,12 +198,12 @@ fills in may be guesses ([Where to edit](adapt.md#where-to-edit)).
 | `refresh token is invalid` / not logged in | Log in again (step 2) |
 | `need apx 0.3.8 exactly` | Re-run the apx line (step 1) |
 | App name already taken | Add `--app-name <your-name>` (lowercase, digits, hyphens; at most 30 characters) |
-| **Already deployed**: the schema belongs to another deployment | Add your own schema **and** endpoint prefix: `--schema <your_schema> --endpoint-prefix <your_prefix>` (Path 2), or `--var schema=<your_schema> --var endpoint_prefix=<your_prefix>` to every command (Path 1) |
+| **Already deployed**: the schema belongs to another deployment | Your own earlier copy? Remove it first ([Teardown](teardown.md)). Someone else's? Add your own schema **and** endpoint prefix: `--schema <your_schema> --endpoint-prefix <your_prefix>` (Path 2), or `--var schema=<your_schema> --var endpoint_prefix=<your_prefix>` to every command (Path 1) |
 | `lineage mismatch in state files` or `Unable to find dashboard [...]` | Deployed to another workspace before: use a fresh clone, or delete `.databricks/bundle/<target>/` (keep your `variable-overrides.json`) |
 | `This dashboard has been modified remotely ...` | Path 1: add `--force` to `databricks bundle deploy`. Path 2: run `databricks bundle deploy -t full -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id> --force`, then `./deploy.sh`. This drops workspace edits ([keep them](dashboard.md)) |
 | Ask Genie: `Genie is unavailable due to incompatible SQL expressions ...` | Run DAILY, then publish the dashboard again (step 5) |
 | `workspace_id ... does not match the connected workspace` | Delete the `workspace_id` line of your profile in `~/.databrickscfg` |
-| `... does not support: deployment_history_shadow` | Update the Databricks CLI to 1.23.0 or later |
+| `... does not support: deployment_history_shadow` | [Update the Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install#update) |
 | A job task fails with a brief file or network error | Repair the run in **Jobs & Pipelines** |
 | Dashboard doesn't show inside the app | An admin adds the app's address under Settings > Security > Embed dashboards ([Manage dashboard and Genie Agent embedding](https://docs.databricks.com/aws/en/ai-bi/admin/embed)). If the frame shows but stays empty, allow third-party cookies in the browser ([The embedded iframe is blank](https://docs.databricks.com/aws/en/dashboards/share/embedding/#the-embedded-iframe-is-blank)) |
 

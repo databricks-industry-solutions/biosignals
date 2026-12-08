@@ -49,10 +49,10 @@ DEPLOYMENT_ID_COL = "deployment_id"
 
 # --- MLflow experiment (tracking, not the model registry) ---------------------------------
 # Every MLflow run of the SETUP job (02_, 03_ train; 04_ gate) is logged to ONE experiment, the
-# MLFLOW_EXPERIMENT_PARAM job parameter from the bundle's `mlflow_experiment` variable (default
-# /Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib). It is a plain workspace
-# path, not a bundle resource, so it outlives `bundle destroy` and run history accrues across
-# redeploys. tracking.use_experiment creates it on first use, and its parent folders first (the
+# MLFLOW_EXPERIMENT_PARAM job parameter from the bundle's `mlflow_experiment` variable (default,
+# one per copy: /Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>).
+# It is a plain workspace path, not a bundle resource, so it outlives `bundle destroy` and run
+# history accrues across redeploys. tracking.use_experiment creates it on first use, and its parent folders first (the
 # workspace mkdirs call creates every missing level): an identity may have no home folder yet
 # (e.g. a service principal), and MLflow does not create a missing parent folder.
 # Without it each notebook would log to its own notebook experiment inside the bundle's folder,
@@ -262,9 +262,8 @@ def resolve_deployment_id(value: str | None) -> str:
 
 def resolve_mlflow_experiment(value: str | None) -> str:
     """The ``mlflow_experiment`` parameter, checked: an absolute workspace path inside a folder, such
-    as ``/Users/<user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib`` (Databricks names
-    experiments by path; the folder
-    is created when missing); empty, not in a folder, or unresolved (a ``{{...}}`` / ``${...}``
+    as ``/Users/<user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib-no_app-biosignals``
+    (Databricks names experiments by path; the folder is created when missing); empty, not in a folder, or unresolved (a ``{{...}}`` / ``${...}``
     reference) is refused, so a run never falls back to the notebook's own experiment, which
     ``bundle destroy`` deletes."""
     value = (value or "").strip()
@@ -273,7 +272,7 @@ def resolve_mlflow_experiment(value: str | None) -> str:
         raise ValueError(f"{MLFLOW_EXPERIMENT_PARAM}={value!r}: the SETUP job passes the bundle's "
                          "`mlflow_experiment` variable, an absolute workspace path; when running a notebook "
                          "by hand, type e.g. "
-                         "/Users/<your user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib into the widget")
+                         "/Users/<your user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib-no_app-biosignals into the widget")
     return value
 
 

@@ -8,8 +8,9 @@ synthetic data only.
   [`.agents/skills/ecg12-afib/SKILL.md`](.agents/skills/ecg12-afib/SKILL.md). It points to the
   project's docs, which are the source of truth, and lists the rules to follow: ask which CLI
   profile, catalog and warehouse to use; show `bundle validate` and `bundle plan` for the chosen
-  target before deploying (for `full`, after `app/build_from_lockfiles.sh`); ask before anything
-  that creates, changes or removes resources.
+  target before deploying (for `full`, after `app/build_from_lockfiles.sh`, and with its own
+  settings file in `.databricks/bundle/full/`: the `no_app` one does not apply to it); run one copy
+  of the demo per person at a time; ask before anything that creates, changes or removes resources.
 - **Changing code:** run the project's tests before you redeploy
   (`projects/ecg12-afib/dev/tests/run_tests_python311.sh`), and keep `projects/ecg12-afib/common/`
   and the app's copy in `projects/ecg12-afib/app/src/ecg_demo_react/backend/common/` the same (a

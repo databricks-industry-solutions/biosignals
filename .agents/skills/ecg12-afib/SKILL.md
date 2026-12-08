@@ -27,15 +27,21 @@ task, then follow it. Don't copy commands from memory.
    `full`: everything, including the app, built on the user's computer with apx 0.3.8 and uv).
 4. **Show the plan before changing anything.** Path 1: run
    `databricks bundle validate --strict -t no_app` and `databricks bundle plan -t no_app`. Path 2:
-   run `app/build_from_lockfiles.sh` first (the `full` target needs the built `app/.build`), then
-   the same two commands with `-t full`. Show the result and get the user's approval:
-   `deploy.sh` does not stop after its own plan. Ask before `bundle deploy`, `deploy.sh`,
-   `bundle run`, `bundle destroy` or any delete: they create, change or remove billable resources,
-   and SETUP trains on serverless GPU.
+   the `full` target reads only its own settings file, `.databricks/bundle/full/variable-overrides.json`
+   (or the values as `--var` / `BUNDLE_VAR_<name>`), so make that file first; run
+   `app/build_from_lockfiles.sh` (the `full` target needs the built `app/.build`), then the same two
+   commands with `-t full`. Show the result and get the user's approval: `deploy.sh` does not stop
+   after its own plan. On a first setup the plan must list only things to create; if it lists
+   anything to change, recreate or delete, stop: an earlier copy is still there. Ask before
+   `bundle deploy`, `deploy.sh`, `bundle run`, `bundle destroy`, `remove-run-history.sh` or any
+   delete: they create, change or remove billable resources, and SETUP trains on serverless GPU.
 5. **Deploy each deployment from one place:** the local clone with the CLI, or a workspace Git folder
    with the bundle editor (Path 1 only), never both. The last deploy wins.
-6. **A second deployment next to another** needs its own `schema`, `endpoint_prefix` and (Path 2)
-   `app_name`. If a job stops with "belongs to another deployment", change those, not the checks.
+6. **One copy of the demo per person at a time.** To change its names or target, tear it down first
+   (teardown page), then set it up again; changing names on a deployed copy does not make a second
+   one. Different people in one workspace each use their own `schema`, `endpoint_prefix` and
+   (Path 2) `app_name`. If a job stops with "belongs to another deployment", change those (or tear
+   down the user's own earlier copy), not the checks.
 7. **Settings go in `.databricks/bundle/<target>/variable-overrides.json`**, copied from
    `variable-overrides.example.json`. Values only: no host, token or password.
 8. **`databricks apps delete` always takes the app's name.** Without one, inside the project folder,
@@ -47,6 +53,7 @@ task, then follow it. Don't copy commands from memory.
 
 ## Checks the user can run
 
-- Databricks CLI 0.286.0 or later (`databricks --version`). After a deploy from the workspace, use
-  1.23.0 or later: older versions stop with `... does not support: deployment_history_shadow`.
+- Use the latest Databricks CLI (tested with 1.24.0; `databricks --version`):
+  [install](https://docs.databricks.com/aws/en/dev-tools/cli/install) or [update](https://docs.databricks.com/aws/en/dev-tools/cli/install#update) it.
+- `jq` is needed for both paths (the teardown uses it).
 - Windows: Ubuntu in WSL first ([Windows setup](../../../projects/ecg12-afib/docs/windows-setup.md)).

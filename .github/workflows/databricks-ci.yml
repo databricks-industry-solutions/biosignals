@@ -122,10 +122,10 @@ jobs:
             echo "No workspace-backed validation ran for this project. Maintainers can configure both repository credentials to enable it."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: databricks/setup-cli@9b64c94a6d2b2e830592d80e9f14c26d32b42ad7   # v1.20.0
+      - uses: databricks/setup-cli@483500c487a296b26b5875a07decbd6e7b1b58c5   # v1.24.0
         if: steps.credentials.outputs.available == 'true'
         with:
-          version: 1.20.0
+          version: 1.24.0
 
       - name: databricks bundle validate --strict (default target, placeholder variables)
         if: steps.credentials.outputs.available == 'true'

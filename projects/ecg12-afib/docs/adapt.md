@@ -97,7 +97,7 @@ flowchart LR
    [Path 2](deploy.md#path-2-everything-including-the-app)).
 
 <details>
-<summary>Using a Git folder and a clone together? Three things to check (click to expand)</summary>
+<summary>Using a Git folder and a clone together? Two things to check (click to expand)</summary>
 <ul>
 <li>Keep <code>catalog</code>, <code>schema</code> and <code>endpoint_prefix</code> the same in both settings files.</li>
 <li>Fixes made in the workspace, for example by <a href="https://docs.databricks.com/aws/en/genie-code/">Genie Code</a>,
@@ -105,7 +105,6 @@ stay there until you commit, push and pull them. A settings file it writes is ne
 its values are guesses: check them first.
 <a href="https://docs.databricks.com/aws/en/genie-code/genie-code-cli">Genie Code CLI</a> edits the clone's
 files directly instead (not tried with this project).</li>
-<li>After a deploy from the workspace, use Databricks CLI 1.23.0 or later for CLI deploys.</li>
 </ul>
 </details>
 
@@ -141,7 +140,7 @@ ID, and the app keeps its endpoint permissions.
 | Notebooks or `common/` code | `databricks bundle deploy`. The next job run uses the new code. |
 | App code (`full`) | `databricks bundle deploy -t full` (it rebuilds the app), then `databricks bundle run ecg12_afib_app` |
 | Training or model code | Redeploy, then run the SETUP job. `champion` moves only if both models pass the gate. |
-| Catalog or schema | Change `endpoint_prefix` and (`full`) `app_name` with it, with one suffix ([One schema per deployment](configuration.md#one-schema-per-deployment)), e.g. `biosignals_v2`, `bio_ecg12_v2`, `ecg12-demo-v2`. Redeploy, then run SETUP: a deploy moves the jobs and dashboard to the new schema, but only SETUP sets up the endpoints and their logging there. The model names follow the schema. Changing `app_name` on a deployed `full` target replaces the app: the next deploy deletes the old app and creates one with the new name (`bundle plan` shows `recreate apps.ecg12_afib_app`), with a new address and a new service principal. Re-run `deploy.sh`, or its steps 7 to 9 ([What deploy.sh does](architecture.md#what-deploysh-does)), for endpoint access and the embedding allowlist. Then tear down the old schema ([Teardown](teardown.md)). |
+| Catalog or schema | Simplest: remove the copy first ([Teardown](teardown.md)), then set it up again with the new names. To move it instead, change `endpoint_prefix` and (`full`) `app_name` with it, with one suffix ([One schema per deployment](configuration.md#one-schema-per-deployment)), e.g. `biosignals_v2`, `bio_ecg12_v2`, `ecg12-demo-v2`. Redeploy, then run SETUP: a deploy moves the jobs and dashboard to the new schema, but only SETUP sets up the endpoints and their logging there. The model names follow the schema. Changing `app_name` on a deployed `full` target replaces the app: the next deploy deletes the old app and creates one with the new name (`bundle plan` shows `recreate apps.ecg12_afib_app`), with a new address and a new service principal. Re-run `deploy.sh`, or its steps 7 to 9 ([What deploy.sh does](architecture.md#what-deploysh-does)), for endpoint access and the embedding allowlist. Then tear down the old schema ([Teardown](teardown.md)). |
 | Anything the dashboard shows | Publish the dashboard again: **Publish** on the dashboard, or the last two commands of [Path 1](deploy.md#path-1-jobs-and-dashboard) |
 
 Re-running `deploy.sh` also works, but retrains both models. To start over instead:

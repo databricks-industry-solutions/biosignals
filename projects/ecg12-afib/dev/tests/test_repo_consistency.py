@@ -1025,11 +1025,12 @@ def test_remove_run_history_needs_its_target_and_profile(tmp_path, flags):
 
 
 def test_remove_run_history_help_says_it_deletes_only_with_delete(tmp_path):
-    """-h prints the usage, which says it previews by default and deletes only with --delete, and
+    """-h starts with: it previews by default and deletes only with --delete; then the usage. It
     calls nothing."""
     result, calls = _run_remove_run_history(tmp_path, "-h")
     assert result.returncode == 0 and calls == []
-    assert "[--delete]" in result.stdout and "Previews by default; deletes only with --delete." in result.stdout
+    assert result.stdout.startswith("Previews by default; deletes only with --delete"), result.stdout
+    assert "[--delete]" in result.stdout
 
 
 def test_remove_after_tags_the_jobs_with_no_date_committed():

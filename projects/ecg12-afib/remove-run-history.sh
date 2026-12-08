@@ -33,10 +33,10 @@ cd "$(dirname "$0")"
 
 usage() {
   cat <<'USAGE'
-Usage: ./remove-run-history.sh -t TARGET -p PROFILE [--var name=value ...] [--delete]
-
 Previews by default; deletes only with --delete. The preview makes the same checks, prints what
 it would delete or keep, and why, and the command that deletes.
+
+Usage: ./remove-run-history.sh -t TARGET -p PROFILE [--var name=value ...] [--delete]
 
   -t, --target TARGET     the copy's bundle target: no_app or full
   -p, --profile PROFILE   Databricks CLI profile of its workspace (~/.databrickscfg)

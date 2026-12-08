@@ -1,6 +1,7 @@
-"""Single-source-of-truth and portability checks: the app's copy of common/, the bundle's
-variables, targets and resources, the job DAGs and compute, model / endpoint / schema names only
-in config, no workspace-specific values in any committed file, and the generated dashboard."""
+"""Single-source-of-truth and portability checks: the app's copy of common/, the agent skill's two
+copies, the bundle's variables, targets and resources, the job DAGs and compute, model / endpoint /
+schema names only in config, no workspace-specific values in any committed file, and the generated
+dashboard."""
 import io
 import json
 import os
@@ -38,6 +39,40 @@ def test_app_copy_of_common_is_byte_identical(module):
 
 def test_app_copy_has_only_the_mirrored_modules():
     assert sorted(p.name for p in APP_COPY.glob("*.py")) == sorted(MIRRORED)
+
+
+REPO_ROOT = DEMO_ROOT.parent.parent
+SKILL = ".agents/skills/ecg12-afib/SKILL.md"
+SKILL_CLAUDE_COPY = ".claude/skills/ecg12-afib/SKILL.md"
+SKILL_NAME_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")   # no leading, trailing or doubled hyphen
+# The files at the repo root these tests also check. The project folder can be used on its own (a
+# zip, a sparse checkout, a workspace Git folder of the project only): then those checks skip.
+REPO_ROOT_FILES = [REPO_ROOT / name for name in (SKILL, SKILL_CLAUDE_COPY, "AGENTS.md", ".gitignore")]
+needs_repo_root = pytest.mark.skipif(
+    not all(path.is_file() for path in REPO_ROOT_FILES),
+    reason="the repo-root files (AGENTS.md, the agent skill, .gitignore) are not here: the project folder is used on its own")
+
+
+@needs_repo_root
+def test_agent_skill_copies_are_identical_and_follow_the_agent_skills_format():
+    """The agent skill: .agents/skills/ecg12-afib/SKILL.md (Agent Skills format,
+    https://agentskills.io/specification) and its copy for Claude Code in .claude/skills/ (a copy,
+    not a symlink: how workspace Git folders handle symlinks is undocumented) are byte-identical;
+    its name is its folder's and valid (1-64 lowercase letters, digits and hyphens), its description
+    1-1024 characters; the root AGENTS.md links it."""
+    canonical, claude_copy = REPO_ROOT / SKILL, REPO_ROOT / SKILL_CLAUDE_COPY
+    assert canonical.is_file() and claude_copy.is_file() and not claude_copy.is_symlink()
+    assert claude_copy.read_bytes() == canonical.read_bytes(), (
+        f"{SKILL_CLAUDE_COPY} differs from {SKILL}: copy {SKILL} over {SKILL_CLAUDE_COPY}")
+    frontmatter = re.match(r"---\n(.*?)^---$", canonical.read_text(), re.DOTALL | re.MULTILINE)
+    assert frontmatter, f"{SKILL} must start with a --- YAML frontmatter block ---"
+    meta = yaml.safe_load(frontmatter.group(1))
+    assert isinstance(meta, dict), f"{SKILL}: the frontmatter must be a YAML mapping (name: ..., description: ...)"
+    name, description = meta.get("name"), meta.get("description")
+    assert name == canonical.parent.name == "ecg12-afib"
+    assert isinstance(name, str) and len(name) <= 64 and SKILL_NAME_PATTERN.fullmatch(name), name
+    assert isinstance(description, str) and description.strip() and len(description) <= 1024
+    assert f"]({SKILL})" in (REPO_ROOT / "AGENTS.md").read_text()
 
 
 def _bundle():
@@ -92,15 +127,18 @@ def test_bundle_variables_have_no_workspace_defaults():
     assert variables["endpoint_prefix"]["default"] == config.ENDPOINT_PREFIX
     assert "workspace-wide" in variables["endpoint_prefix"]["description"]
     config.endpoint_names(variables["endpoint_prefix"]["default"])          # a valid prefix
-    # One MLflow experiment per deploying identity, in a project subfolder of its home folder, named
-    # after the bundle; no user is hardcoded. The folders need not exist (a service principal may
-    # have no home folder): the notebooks create them before the experiment (tracking.use_experiment,
-    # test_tracking.py).
+    # One MLflow experiment per copy (target and schema), in a project subfolder of the deploying
+    # identity's home folder, named after the bundle; no user is hardcoded. The folders need not
+    # exist (a service principal may have no home folder): the notebooks create them before the
+    # experiment (tracking.use_experiment, test_tracking.py). Not the old shared name, which
+    # remove-run-history.sh never deletes.
     experiment = variables["mlflow_experiment"]["default"]
     assert experiment == (f"/Users/${{workspace.current_user.userName}}/mlflow_experiments/biosignals/"
-                          f"{bundle['bundle']['name']}")
-    assert experiment.replace("${workspace.current_user.userName}", "<id>") == SP_EXPERIMENT.replace(
+                          f"{bundle['bundle']['name']}-${{bundle.target}}-${{var.schema}}")
+    resolved = experiment.replace("${bundle.target}", "no_app").replace("${var.schema}", variables["schema"]["default"])
+    assert resolved.replace("${workspace.current_user.userName}", "<id>") == SP_EXPERIMENT.replace(
         SP_EXPERIMENT.split("/")[2], "<id>")                       # the path the SP tests exercise
+    assert resolved.rpartition("/")[2] != bundle["bundle"]["name"]
     assert "bundle destroy" in variables["mlflow_experiment"]["description"]
     for name, target in bundle["targets"].items():
         assert target["mode"] == "development", name
@@ -109,22 +147,30 @@ def test_bundle_variables_have_no_workspace_defaults():
     assert "workspace" not in bundle
 
 
-def test_variable_overrides_template_holds_placeholders_for_the_required_variables():
+OVERRIDES_TEMPLATE = DEMO_ROOT / "variable-overrides.example.json"
+PLACEHOLDER = re.compile(r"<[a-z][a-z_-]*>")
+
+
+def test_variable_overrides_template_holds_only_the_required_variables_as_placeholders():
     """variable-overrides.example.json (copied to .databricks/bundle/<target>/variable-overrides.json)
-    names bundle variables only, has every required one, and holds only <...> placeholders, so no
-    workspace value can be committed in it. It lists no variable with a default: the defaults stay
-    in databricks.yml only (docs/configuration.md, Variables in a file instead of command-line flags,
-    shows how to add one)."""
-    path = DEMO_ROOT / "variable-overrides.example.json"
-    template = json.loads(path.read_text())
+    holds exactly the bundle variables declared without a default, each as a <...> placeholder: a
+    copy sets nothing else, so every other variable keeps following its databricks.yml default, and
+    no workspace value can be committed in it. (The CLI reads the file as plain JSON, so it can carry
+    no comments.)"""
+    template = json.loads(OVERRIDES_TEMPLATE.read_text())
     variables = _bundle()["variables"]
-    required = {name for name, variable in variables.items() if "default" not in variable}
-    assert required == {"catalog", "warehouse_id"}
-    assert set(template) <= set(variables), set(template) - set(variables)
-    assert required <= set(template) and not {name for name in template if "default" in variables[name]}
-    assert all(isinstance(value, str) and re.fullmatch(r"<[a-z][a-z_-]*>", value) for value in template.values()), template
-    assert path in _project_files()                    # the leak check below reads it too
-    assert ".databricks/" in (DEMO_ROOT.parent.parent / ".gitignore").read_text().splitlines()   # the copy is never committed
+    required = [name for name, variable in variables.items() if "default" not in variable]
+    assert required == ["catalog", "warehouse_id"]
+    assert template == {"catalog": "<catalog>", "warehouse_id": "<warehouse-id>"}
+    for name in required:
+        assert PLACEHOLDER.fullmatch(template[name]), name
+    assert OVERRIDES_TEMPLATE in _project_files()       # the leak check below reads it too
+
+
+@needs_repo_root
+def test_the_settings_folder_is_never_committed():
+    """The filled-in copy of the template lives in .databricks/, which the repo ignores."""
+    assert ".databricks/" in (REPO_ROOT / ".gitignore").read_text().splitlines()
 
 
 def test_no_app_target_needs_no_local_build_and_full_adds_the_app():
@@ -215,7 +261,7 @@ def test_app_bounds_every_endpoint_call_and_tags_its_warmup_pings():
     assert re.search(r'ECG/AFib<sup aria-hidden="true"[^>]*>↗</sup>', ui)   # screen readers skip the arrow
     api = (DEMO_ROOT / "app" / "src" / "ecg_demo_react" / "ui" / "lib" / "api.ts").read_text()
     for generated in ("export const warmup = async", "daily_job_id: string | null;", "serving_timeout_s: number;",
-                      "export interface ServingError {", "export interface RateLimited {", "notice?: string;"):
+                      "export interface ServingError {", "export interface RateLimited {", "export interface Unavailable {", "notice?: string;"):
         assert generated in api, generated                                 # the TS client was regenerated
 
 
@@ -259,7 +305,7 @@ def test_deploy_script_is_valid_bash_and_reads_endpoint_names_from_config():
     reads = [step3.index(f"{name}=$(resolved_var {var})") for name, var in RESOLVED_VARS.items()]
     check = step3.index(f"check_values {values} || exit 1")
     lookup = step3.index("print(*config.endpoint_names(sys.argv[1]))")
-    plan = step3.index('databricks bundle plan "${BUNDLE[@]}"')
+    plan = step3.index('databricks bundle plan -o json "${BUNDLE[@]}"')
     assert validate < min(reads) and max(reads) < check < lookup < plan
     assert step3.index("|| hint", plan) < step3.index(PLAN_HINT, plan)
     assert "hint() { echo \"ERROR: $*\" >&2; return 1; }" in step3         # no exit: the ERR trap reports the step
@@ -269,22 +315,40 @@ def test_deploy_script_is_valid_bash_and_reads_endpoint_names_from_config():
 # The values deploy.sh reads back from `bundle validate -o json` (shell variable -> bundle variable).
 RESOLVED_VARS = {"CATALOG": "catalog", "SCHEMA": "schema", "WAREHOUSE_ID": "warehouse_id", "ENDPOINT_PREFIX": "endpoint_prefix",
                  "MLFLOW_EXPERIMENT": "mlflow_experiment", "APP_NAME": "app_name",
-                 "EMBED_CREDENTIALS": "embed_credentials", "REMOVE_AFTER": "remove_after"}
+                 "EMBED_CREDENTIALS": "embed_credentials", "VIEWER_GROUP": "viewer_group", "REMOVE_AFTER": "remove_after"}
 # Printed by deploy.sh when `databricks bundle plan` fails (for example "lineage mismatch in state
 # files": the folder's deployment state belongs to another workspace).
 PLAN_HINT = ("If you deployed this folder to another workspace before, use a fresh clone or delete "
              ".databricks/bundle/full/")
+# Printed by deploy.sh in step 3 when the resolved values are the defaults embed_credentials true
+# and viewer_group users.
+SHARED_DASHBOARD_WARNING = "WARNING: every workspace user can see the dashboard, with your access"
 # A stand-in for the Databricks CLI, so deploy.sh runs end to end without a workspace. It logs every
-# call, reports version FAKE_CLI_VERSION (default 0.286.0), and resolves the bundle variables as
+# call, reports version FAKE_CLI_VERSION (default 1.24.0), and resolves the bundle variables as
 # the CLI does: --var, then BUNDLE_VAR_<name>, then the variable-overrides file (FAKE_OVERRIDES, the
-# file's JSON), then databricks.yml's defaults (FAKE_DEFAULTS); `bundle validate` fails on a required variable with no value, and writes
-# FAKE_VALIDATE_WARNING to stderr when set. `bundle plan` fails when PLAN_FAILS=1; `apps get` /
+# file's JSON), then databricks.yml's defaults (FAKE_DEFAULTS), with the references in them
+# (${workspace.current_user.userName}, ${bundle.target}, ${var.schema}) filled in; `bundle validate`
+# fails on a required variable with no value, and writes FAKE_VALIDATE_WARNING to stderr when set. `bundle plan`
+# fails when PLAN_FAILS=1, and with -o json answers the CLI's plan JSON for FAKE_PLAN (resource key ->
+# plan entry, e.g. {"jobs.ecg12_afib_setup": {"action": "update"}}; default: one unchanged job), or
+# with the whole reply FAKE_PLAN_REPLY when that is set; `apps get` /
 # `serving-endpoints get` answer for any name; `bundle summary` names the deployed dashboard
 # FAKE_DASHBOARD_ID (none when it is empty) and fails when SUMMARY_FAILS=1, or, as the CLI's own
 # check does (bundle/config/mutator/initialize_urls.go in github.com/databricks/cli), when the
 # profile's workspace_id line (FAKE_PROFILE_WORKSPACE_ID; no line when unset) is not the id of the
 # workspace its host connects to (FAKE_WORKSPACE_ID); `lakeview publish` fails when PUBLISH_FAILS=1;
 # `apps get` names the service principal FAKE_APP_SP (default sp-1).
+# For remove-run-history.sh: `bundle summary` also names the deployed SETUP job FAKE_SETUP_JOB_ID
+# (default 123; none when empty); `jobs get` answers that job with the mlflow_experiment parameter
+# FAKE_EXPERIMENT and the deployment_id parameter "{{workspace.id}}:<OWN_ROOT>", or fails as the CLI
+# does for a deleted job (FAKE_JOB_GONE=1); `experiments search-experiments` finds the experiment
+# stored as FAKE_STORED_NAME (default FAKE_EXPERIMENT), only when the filter names it exactly, as
+# experiment FAKE_EXPERIMENT_ID (nothing when that is empty); `experiments search-runs` returns one
+# run per entry of FAKE_RUN_JOBS (a JSON list: the job id in the run's mlflow.databricks.jobID tag,
+# null for a run without the tag, or {"job": ..., "deployment": ...} for a run that also has the
+# deployment tag ecg12_afib.deployment_id); `workspace list`
+# lists FAKE_FOLDER_ITEMS items (default 0: an empty folder). FAIL_ON names one "<command>
+# <subcommand>" that fails with PERMISSION_DENIED.
 # The app build stand-in logs "app build" to the same log.
 STUB_DATABRICKS = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -293,8 +357,10 @@ with open(os.environ["DATABRICKS_LOG"], "a") as log:
     log.write(" ".join(args) + "\n")
 def out(value):
     print(json.dumps(value))
+if " ".join(args[:2]) == os.environ.get("FAIL_ON"):
+    sys.exit(f"Error: PERMISSION_DENIED: you cannot {' '.join(args[:2])}")
 if args == ["--version"]:
-    print(f"Databricks CLI v{os.environ.get('FAKE_CLI_VERSION', '0.286.0')}")
+    print(f"Databricks CLI v{os.environ.get('FAKE_CLI_VERSION', '1.24.0')}")
 elif args[:2] == ["current-user", "me"]:
     out({"userName": "someone@example.org"})
 elif args[:2] == ["bundle", "validate"]:
@@ -307,13 +373,21 @@ elif args[:2] == ["bundle", "validate"]:
     for name in json.loads(os.environ["FAKE_DEFAULTS"]):
         if name not in values:
             sys.exit(f"Error: no value assigned to required variable {name}.")
-    values = {k: v.replace("${workspace.current_user.userName}", "someone@example.org") if isinstance(v, str) else v
-              for k, v in values.items()}
+    target = args[args.index("-t") + 1] if "-t" in args else "no_app"
+    values = {k: v.replace("${workspace.current_user.userName}", "someone@example.org").replace("${bundle.target}", target)
+              if isinstance(v, str) else v for k, v in values.items()}
+    values = {k: v.replace("${var.schema}", values["schema"]) if isinstance(v, str) else v for k, v in values.items()}
     out({"variables": {k: {"value": v} for k, v in values.items()}}) if "json" in args else print("Validation OK!")
 elif args[:2] == ["bundle", "plan"]:
     if os.environ.get("PLAN_FAILS") == "1":
         sys.exit("Error: lineage mismatch in state files")
-    print("Plan: 0 to add, 0 to change, 0 to delete, 4 unchanged")
+    entries = json.loads(os.environ.get("FAKE_PLAN") or '{"jobs.ecg12_afib_setup": {"action": "skip"}}')
+    if "FAKE_PLAN_REPLY" in os.environ:         # the whole reply, as given
+        print(os.environ["FAKE_PLAN_REPLY"])
+    elif "json" in args:
+        out({"plan_version": 2, "plan": {f"resources.{key}": entry for key, entry in entries.items()}})
+    else:
+        print("Plan: 0 to add, 0 to change, 0 to delete, 1 unchanged")
 elif args[:2] in (["bundle", "deploy"], ["bundle", "run"]) or args[:2] == ["serving-endpoints", "update-permissions"]:
     pass
 elif args[:2] == ["bundle", "summary"]:
@@ -324,7 +398,34 @@ elif args[:2] == ["bundle", "summary"]:
     if os.environ.get("SUMMARY_FAILS") == "1":
         sys.exit("Error: failed to load the deployment state")
     dashboard_id = os.environ.get("FAKE_DASHBOARD_ID", "dash-1")
-    out({"resources": {"dashboards": {"ecg12_afib_dashboard": {"id": dashboard_id} if dashboard_id else {}}}})
+    job_id = os.environ.get("FAKE_SETUP_JOB_ID", "123")
+    out({"resources": {"dashboards": {"ecg12_afib_dashboard": {"id": dashboard_id} if dashboard_id else {}},
+                       "jobs": {"ecg12_afib_setup": {"id": job_id} if job_id else {}}}})
+elif args[:2] == ["jobs", "get"]:
+    if os.environ.get("FAKE_JOB_GONE") == "1":
+        sys.exit(f"Error: Job {args[2]} does not exist.")
+    out({"job_id": int(args[2]), "settings": {"parameters": [
+        {"name": "catalog_name", "default": "cat"}, {"name": "schema_name", "default": "biosignals"},
+        {"name": "mlflow_experiment", "default": os.environ["FAKE_EXPERIMENT"]},
+        {"name": "deployment_id", "default": "{{workspace.id}}:/Workspace/Users/someone@example.org/.bundle/biosignals-ecg12-afib/no_app"}]}})
+elif args[:2] == ["experiments", "search-experiments"]:
+    found = os.environ.get("FAKE_EXPERIMENT_ID", "")
+    stored = os.environ.get("FAKE_STORED_NAME") or os.environ["FAKE_EXPERIMENT"]
+    asked = args[args.index("--filter") + 1]
+    out([{"experiment_id": found, "name": stored, "lifecycle_stage": "active"}]
+        if found and asked == f"name = '{stored}'" else [])
+elif args[:2] == ["experiments", "search-runs"]:
+    def tags(run):
+        job, deployment = (run.get("job"), run.get("deployment")) if isinstance(run, dict) else (run, None)
+        return ([{"key": "mlflow.source.type", "value": "JOB"}]
+                + ([{"key": "mlflow.databricks.jobID", "value": job}] if job else [])
+                + ([{"key": "ecg12_afib.deployment_id", "value": deployment}] if deployment else []))
+    out([{"info": {"run_id": f"run-{i}"}, "data": {"tags": tags(run)}}
+         for i, run in enumerate(json.loads(os.environ.get("FAKE_RUN_JOBS", "[]")))])
+elif args[:2] in (["experiments", "delete-experiment"], ["workspace", "delete"]):
+    pass
+elif args[:2] == ["workspace", "list"]:
+    out([{"path": f"{args[2]}/item-{i}", "object_type": "MLFLOW_EXPERIMENT"} for i in range(int(os.environ.get("FAKE_FOLDER_ITEMS", "0")))])
 elif args[:2] == ["lakeview", "publish"]:
     if os.environ.get("PUBLISH_FAILS") == "1":
         sys.exit("Error: PERMISSION_DENIED: cannot publish")
@@ -340,10 +441,11 @@ STUB_APX = '#!/usr/bin/env bash\n[[ "$1" == bun ]] && echo 1.0.0 || echo "apx 0.
 STUB_UV = '#!/usr/bin/env bash\necho "uv 0.0.0"\n'
 
 
-def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=None):
+def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=None, stdin=subprocess.DEVNULL):
     """deploy.sh on a copy of itself and common/, with stand-ins for the CLI, apx, uv and the app
     build; --skip-embed-allowlist, so it makes no settings call. `env` adds environment variables
-    (BUNDLE_VAR_<name>, FAKE_VALIDATE_WARNING). Returns (result, CLI calls and "app build"))."""
+    (BUNDLE_VAR_<name>, FAKE_VALIDATE_WARNING, FAKE_PLAN). Its input is not a terminal unless `stdin`
+    is one. Returns (result, CLI calls and "app build"))."""
     root, bin_dir = tmp_path / "project", tmp_path / "bin"
     shutil.copytree(DEMO_ROOT / "common", root / "common", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(DEMO_ROOT / "deploy.sh", root / "deploy.sh")
@@ -359,21 +461,164 @@ def _run_deploy_script(tmp_path, *flags, overrides=None, plan_fails=False, env=N
            "HOME": str(tmp_path), "DATABRICKS_LOG": str(log), "PLAN_FAILS": "1" if plan_fails else "0",
            "FAKE_DEFAULTS": json.dumps(defaults), "FAKE_OVERRIDES": json.dumps(overrides or {}), **(env or {})}
     result = subprocess.run(["bash", str(root / "deploy.sh"), "-p", "prof", "--skip-embed-allowlist", *flags],
-                            capture_output=True, text=True, env=env, timeout=60, check=False)
+                            capture_output=True, text=True, env=env, timeout=60, check=False, stdin=stdin)
     return result, log.read_text().splitlines()
 
 
+def test_deploy_script_help_shows_the_default_experiment_path_on_one_line():
+    """--help prints the default experiment path whole, so it can be copied; databricks.yml's default
+    is the same path."""
+    result = subprocess.run(["bash", str(DEMO_ROOT / "deploy.sh"), "--help"], capture_output=True, text=True,
+                            timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    path = "/Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib-full-<schema>"
+    assert any(line.strip() == path for line in result.stdout.splitlines()), result.stdout
+    assert _bundle()["variables"]["mlflow_experiment"]["default"] == path.replace(
+        "<you>", "${workspace.current_user.userName}").replace("full-<schema>", "${bundle.target}-${var.schema}")
+
+
 @pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
-@pytest.mark.parametrize("version, ok", [("0.285.0", False), ("0.286.0", True), ("1.20.0", True)])
+@pytest.mark.parametrize("version, ok", [("0.286.0", False), ("1.22.9", False), ("1.23.0", True), ("1.24.0", True)])
 def test_deploy_script_needs_the_cli_version_of_every_command_it_runs(tmp_path, version, ok):
-    """The oldest CLI with every command and flag deploy.sh runs is 0.286.0, the first with `bundle
-    validate --strict`; an older one stops the script in step 1, before the app build."""
+    """deploy.sh needs CLI 1.23.0 or later (older ones stop with "... does not support:
+    deployment_history_shadow" on a folder the workspace's bundle editor deployed); an older one
+    stops the script in step 1, before the app build."""
     result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", env={"FAKE_CLI_VERSION": version})
     if ok:
         assert result.returncode == 0, result.stderr
     else:
-        assert result.returncode == 1 and f"need Databricks CLI >= 0.286.0, found {version}" in result.stderr, result.stderr
+        assert result.returncode == 1 and f"need Databricks CLI 1.23.0 or later (use the latest), found {version}" in result.stderr, result.stderr
         assert "app build" not in calls and "==> 2/9" not in result.stdout
+
+
+# Plans for the stop point in step 3 (resource key -> the CLI's plan entry).
+FIRST_SETUP_PLAN = {"jobs.ecg12_afib_setup": {"action": "create"}, "apps.ecg12_afib_app": {"action": "create"}}
+def _job_update(schema="biosignals", prefix="bio_ecg12", action="update"):
+    """A job entry of the plan as the CLI writes it: the job's deployed parameters in remote_state
+    (no endpoint_prefix when ``prefix`` is None, as in the DAILY job)."""
+    return {"action": action, "remote_state": {"parameters": [
+        {"name": "catalog_name", "default": "cat"}, {"name": "schema_name", "default": schema},
+        *([{"name": "endpoint_prefix", "default": prefix}] if prefix is not None else [])]}}
+
+
+# Redeploys that go on without asking: the same schema and endpoint prefix as the settings (the
+# defaults here), whatever else changes.
+SAME_SETTINGS_PLANS = {
+    "update": {"jobs.ecg12_afib_setup": _job_update(), "apps.ecg12_afib_app": {"action": "skip"}},
+    "update_id": {"dashboards.ecg12_afib_dashboard": {"action": "update_id"}},
+    "resize": {"jobs.ecg12_afib_setup": _job_update(action="resize")},
+    "app-only": {"apps.ecg12_afib_app": {"action": "update"}},
+    "daily-has-no-prefix": {"jobs.ecg12_afib_daily": _job_update(prefix=None)},
+}
+# Redeploys that ask first (stop without a terminal), and what the script says.
+REDEPLOY_PLANS = {
+    "recreate": ({"apps.ecg12_afib_app": {"action": "recreate"}, "jobs.ecg12_afib_setup": {"action": "create"}},
+                 "deletes or replaces something already deployed: recreate apps.ecg12_afib_app."),
+    "delete": ({"jobs.ecg12_afib_daily": {"action": "delete"}},
+               "deletes or replaces something already deployed: delete jobs.ecg12_afib_daily."),
+    "other-schema": ({"jobs.ecg12_afib_setup": _job_update(schema="team_a")},
+                     "(jobs.ecg12_afib_setup: schema team_a -> biosignals)"),
+    "other-prefix": ({"jobs.ecg12_afib_setup": _job_update(prefix="team_a")},
+                     "(jobs.ecg12_afib_setup: endpoint prefix team_a -> bio_ecg12)"),
+    "unreadable": ({"jobs.ecg12_afib_daily": {"action": "update"}},
+                   "(jobs.ecg12_afib_daily: could not read its current schema)"),
+    "setup-without-prefix": ({"jobs.ecg12_afib_setup": _job_update(prefix=None)},
+                             "(jobs.ecg12_afib_setup: could not read its current endpoint prefix)"),
+}
+STOPPED_NO_TERMINAL = "there is no terminal to ask"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("plan", [FIRST_SETUP_PLAN, {"jobs.ecg12_afib_setup": {"action": "skip"}},
+                                  {"jobs.ecg12_afib_daily": {"action": "delete", "gone": True}},
+                                  {"jobs.ecg12_afib_daily": {"action": "delete", "state_only": True}},
+                                  *SAME_SETTINGS_PLANS.values()],
+                         ids=["first-setup", "unchanged", "gone", "state-only", *SAME_SETTINGS_PLANS])
+def test_deploy_script_goes_on_without_asking_when_the_plan_changes_nothing_deployed(tmp_path, plan):
+    """A plan that only creates (a first setup), changes nothing, deletes only what is already gone
+    from the workspace (the CLI counts those as no change), or updates with the same schema and
+    endpoint prefix as the jobs already have (a normal redeploy) deploys without asking, even with
+    no terminal; the plan's lines are printed."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", env={"FAKE_PLAN": json.dumps(plan)})
+    assert result.returncode == 0, result.stderr
+    assert "Continue?" not in result.stderr and "--yes given" not in result.stdout
+    assert [c for c in calls if c.startswith("bundle deploy")]
+    if plan is FIRST_SETUP_PLAN:
+        assert "  create jobs.ecg12_afib_setup\n  create apps.ecg12_afib_app\n" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("kind", REDEPLOY_PLANS)
+def test_deploy_script_stops_without_a_terminal_when_the_plan_changes_what_is_deployed(tmp_path, kind):
+    """A plan that recreates or deletes something already deployed, or updates jobs deployed with
+    another schema or endpoint prefix (another copy's), or whose deployed schema it cannot read
+    (asked rather than guessed), with no terminal to ask (CI, an agent) and no --yes, stops before
+    deploying, saying which case, naming --yes and the teardown."""
+    plan, says = REDEPLOY_PLANS[kind]
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh",
+                                       env={"FAKE_PLAN": json.dumps(plan)})
+    assert result.returncode == 1, result.stdout
+    assert STOPPED_NO_TERMINAL in result.stderr and "rerun with --yes" in result.stderr
+    assert says in result.stdout and "docs/teardown.md" in result.stdout, result.stdout
+    assert not [c for c in calls if c.startswith(("bundle deploy", "bundle run"))]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("position", ["first", "last"])
+def test_deploy_script_goes_on_with_yes_when_the_plan_changes_what_is_deployed(tmp_path, position):
+    """--yes (anywhere among the other flags) answers the question: the script says so and deploys."""
+    flags = ["--catalog", "cat", "--warehouse-id", "wh", "--run-daily"]
+    flags = ["--yes", *flags] if position == "first" else [*flags, "--yes"]
+    result, calls = _run_deploy_script(tmp_path, *flags, env={"FAKE_PLAN": json.dumps(REDEPLOY_PLANS["recreate"][0])})
+    assert result.returncode == 0, result.stderr
+    assert "--yes given: going on." in result.stdout and "Continue?" not in result.stderr
+    assert [c for c in calls if c.startswith("bundle deploy")] and [c for c in calls if "ecg12_afib_daily" in c]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("answer, goes_on", [("y", True), ("yes", True), ("n", False), ("", False)])
+def test_deploy_script_asks_at_a_terminal_when_the_plan_changes_what_is_deployed(tmp_path, answer, goes_on):
+    """At a terminal (a pseudo-terminal here), the script asks "Continue? [y/N]": y or yes deploys,
+    anything else (Enter included) stops with nothing changed."""
+    import pty
+
+    controller, terminal = pty.openpty()
+    try:
+        os.write(controller, f"{answer}\n".encode())
+        result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh",
+                                           env={"FAKE_PLAN": json.dumps(REDEPLOY_PLANS["other-schema"][0])}, stdin=terminal)
+    finally:
+        os.close(terminal)
+        os.close(controller)
+    deployed = [c for c in calls if c.startswith("bundle deploy")]
+    if goes_on:
+        assert result.returncode == 0 and deployed, result.stderr
+    else:
+        assert result.returncode == 1 and not deployed
+        assert "stopped before deploying: nothing was changed." in result.stderr
+    assert STOPPED_NO_TERMINAL not in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("reply", ['"not a plan"', "[]", "{}", '{"something": 1}', '{"plan": []}',
+                                   '{"plan": null, "plan_version": 2}', "not json"])
+def test_deploy_script_stops_on_a_plan_reply_it_cannot_read(tmp_path, reply):
+    """A reply that is not the plan JSON (not an object, no plan and no plan_version, a plan that is
+    not an object) stops step 3 with the reply, before deploying, instead of passing as empty."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", env={"FAKE_PLAN_REPLY": reply})
+    assert result.returncode == 1, result.stdout
+    assert "unexpected reply from databricks bundle plan -o json (not a plan)" in result.stderr, result.stderr
+    assert not [c for c in calls if c.startswith("bundle deploy")]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+def test_deploy_script_goes_on_with_an_empty_plan(tmp_path):
+    """The CLI leaves out an empty plan map ("plan" is omitzero) but keeps plan_version: that is a
+    plan with nothing to do, and the script goes on."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh",
+                                       env={"FAKE_PLAN_REPLY": '{"plan_version": 2, "cli_version": "1.24.0"}'})
+    assert result.returncode == 0, result.stderr
+    assert "nothing to create, change or delete" in result.stdout and [c for c in calls if c.startswith("bundle deploy")]
 
 
 # Printed by deploy.sh in step 1 when the profile's workspace_id is not the connected workspace's.
@@ -408,7 +653,9 @@ def test_deploy_script_goes_on_with_a_workspace_id_that_matches_or_is_absent(tmp
     assert result.returncode == 0, result.stderr
     assert calls.index(WORKSPACE_ID_CHECK) < calls.index("app build") < calls.index(
         "bundle validate --strict -o json -t full -p prof --var catalog=cat --var warehouse_id=wh")
-    assert WORKSPACE_ID_HINT not in result.stderr and "WARNING" not in result.stderr
+    # No warning but the one the defaults always get (embed_credentials true, viewer_group users).
+    other = result.stderr.replace(SHARED_DASHBOARD_WARNING, "")
+    assert WORKSPACE_ID_HINT not in result.stderr and "WARNING" not in other
     assert "republished dashboard dash-9" in result.stdout and "Done. App: " in result.stdout
 
 
@@ -431,7 +678,7 @@ def test_deploy_script_stops_on_a_failed_plan(tmp_path, plan_fails):
     that passes goes on to the deploy and the rest of the install."""
     result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", plan_fails=plan_fails)
     args = "-t full -p prof --var catalog=cat --var warehouse_id=wh"
-    assert calls.index(f"bundle validate --strict -o json {args}") + 1 == calls.index(f"bundle plan {args}"), result.stderr
+    assert calls.index(f"bundle validate --strict -o json {args}") + 1 == calls.index(f"bundle plan -o json {args}"), result.stderr
     if plan_fails:
         assert result.returncode == 1
         assert "lineage mismatch in state files" in result.stderr
@@ -441,8 +688,8 @@ def test_deploy_script_stops_on_a_failed_plan(tmp_path, plan_fails):
         assert not [c for c in calls if c.startswith("bundle deploy")]
     else:
         assert result.returncode == 0, result.stderr
-        assert "Plan: 0 to add" in result.stdout and PLAN_HINT not in result.stderr
-        assert calls.index(f"bundle plan {args}") + 1 == calls.index(f"bundle deploy {args}")
+        assert "nothing to create, change or delete" in result.stdout and PLAN_HINT not in result.stderr
+        assert calls.index(f"bundle plan -o json {args}") + 1 == calls.index(f"bundle deploy {args}")
         assert "Done. App: https://ecg12-demo.example.org" in result.stdout
 
 
@@ -562,8 +809,8 @@ def test_republish_sends_embed_credentials_true_and_false_on_the_wire(tmp_path):
     the request body carries embed_credentials as given, false included (CLI 0.280.0's
     --embed-credentials=false sent no embed_credentials at all, and the API's default is true),
     and the resolved warehouse."""
-    if _installed_cli_version() < Version("0.286.0"):
-        pytest.skip("installed Databricks CLI is older than deploy.sh's 0.286.0")
+    if _installed_cli_version() < Version("1.23.0"):
+        pytest.skip("installed Databricks CLI is older than deploy.sh's 1.23.0")
     publishes = []
     for embed in (True, False):
         overrides = {"catalog": "cat", "warehouse_id": "file_wh", "embed_credentials": embed}
@@ -670,6 +917,280 @@ def test_deploy_script_stops_on_a_flag_with_no_value(tmp_path, flags, flag):
     assert result.returncode == 2, result.stderr
     assert f"ERROR: {flag} needs a value" in result.stderr, result.stderr
     assert calls == [] and "==> 1/9" not in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+@pytest.mark.parametrize("flags, env, warned", [
+    ((), {}, True), (("--yes",), {}, True),
+    (("--embed-credentials", "false"), {}, False), (("--viewer-group", "ecg-team"), {}, False),
+    ((), {"BUNDLE_VAR_embed_credentials": "false"}, False), ((), {"BUNDLE_VAR_viewer_group": "ecg-team"}, False)],
+    ids=["defaults", "defaults-yes", "embed-false", "other-group", "embed-false-env", "other-group-env"])
+def test_deploy_script_warns_when_the_dashboard_is_shared_with_everyone_as_the_deployer(tmp_path, flags, env, warned):
+    """With the resolved values embed_credentials true and viewer_group users (the defaults), step 3
+    prints one warning naming the real-data settings and docs/dashboard.md; with either changed (a
+    flag or BUNDLE_VAR_<name>) it prints none. The deploy goes on in every case, with no terminal."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", *flags, env=env)
+    assert result.returncode == 0, result.stderr
+    assert [c for c in calls if c.startswith("bundle deploy")]
+    assert result.stderr.count(SHARED_DASHBOARD_WARNING) == (1 if warned else 0), result.stderr
+    if warned:
+        assert ("set embed_credentials to false and viewer_group to a narrower group (docs/dashboard.md)."
+                in result.stderr)
+
+
+# remove-run-history.sh: the experiment this copy's SETUP job logs to (per copy since the default
+# names the target and schema) and the name every copy shared before.
+OWN_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib-no_app-biosignals"
+SHARED_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib"
+CUSTOM_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/own/history"   # a name set by hand
+# This copy's bundle root path, in the stand-in SETUP job's deployment_id parameter.
+OWN_ROOT = "/Workspace/Users/someone@example.org/.bundle/biosignals-ecg12-afib/no_app"
+PREVIEW = ("-t", "no_app", "-p", "prof")                 # the default: checks and reports, deletes nothing
+DELETE = (*PREVIEW, "--delete")
+
+
+def _run_remove_run_history(tmp_path, *flags, **fake):
+    """remove-run-history.sh on a copy of itself with the CLI stand-in. `fake` sets the stand-in's
+    FAKE_* / FAIL_ON environment (FAKE_EXPERIMENT defaults to OWN_EXPERIMENT, FAKE_EXPERIMENT_ID to
+    exp-1, FAKE_RUN_JOBS to two runs of job 123, the stand-in's SETUP job). Without flags it runs with
+    PREVIEW, the script's default. Returns (result, CLI calls)."""
+    root, bin_dir = tmp_path / "project", tmp_path / "bin"
+    for path, text in ((bin_dir / "databricks", STUB_DATABRICKS),
+                       (root / "remove-run-history.sh", (DEMO_ROOT / "remove-run-history.sh").read_text())):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+    log = tmp_path / "databricks.log"
+    log.write_text("")
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin:{Path(shutil.which('jq')).parent}:{Path(sys.executable).parent}",
+           "HOME": str(tmp_path), "DATABRICKS_LOG": str(log), "FAKE_EXPERIMENT": OWN_EXPERIMENT,
+           "FAKE_EXPERIMENT_ID": "exp-1", "FAKE_RUN_JOBS": '["123", "123"]', **fake}
+    result = subprocess.run(["bash", str(root / "remove-run-history.sh"), *(flags or PREVIEW)],
+                            capture_output=True, text=True, env=env, timeout=60, check=False)
+    return result, log.read_text().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+def test_remove_run_history_deletes_the_experiment_of_this_copys_setup_job(tmp_path):
+    """The normal case, with --delete: the deployed SETUP job's experiment, every run made by that job,
+    is deleted; the script prints its id and the restore command. The path comes from the deployed
+    job, and the --var values reach `bundle summary`."""
+    result, calls = _run_remove_run_history(tmp_path, "-t", "no_app", "-p", "my prof", "--var", "catalog=cat", "--delete")
+    assert result.returncode == 0, result.stderr
+    assert calls[0] == "bundle summary -t no_app --var catalog=cat -o json -p my prof"
+    assert calls[1] == "jobs get 123 -p my prof -o json"
+    assert f"name = '{OWN_EXPERIMENT}'" in calls[2] and "--view-type ACTIVE_ONLY" in calls[2]
+    assert calls[3] == "current-user me -o json -p my prof"
+    assert '"experiment_ids":["exp-1"]' in calls[4] and '"run_view_type":"ALL"' in calls[4]
+    assert calls[5] == "experiments delete-experiment exp-1 -p my prof"
+    assert f"Deleted this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 2 runs)." in result.stdout
+    assert "databricks experiments restore-experiment exp-1 -p my\\ prof" in result.stdout
+    # A restored experiment comes back in the home folder: the command that moves it back.
+    folder = OWN_EXPERIMENT.rpartition("/")[0]
+    assert (f"databricks workspace mkdirs {folder} -p my\\ prof && databricks experiments update-experiment exp-1 "
+            f"--new-name {OWN_EXPERIMENT} -p my\\ prof") in result.stdout
+    # Its folder, now empty, goes too: listed first, then deleted without --recursive.
+    assert calls[6:] == [f"workspace list {folder} -p my prof -o json", f"workspace delete {folder} -p my prof"]
+    assert f"Removed the folder {folder}: it was empty." in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+def test_remove_run_history_leaves_a_folder_that_holds_anything_else(tmp_path):
+    """The experiment's folder stays when anything else is in it; nothing above it is looked at."""
+    result, calls = _run_remove_run_history(tmp_path, *DELETE, FAKE_FOLDER_ITEMS="2")
+    assert result.returncode == 0, result.stderr
+    assert "it still holds 2 other item(s)" in result.stdout
+    assert not [c for c in calls if c.startswith("workspace delete")]
+    assert [c for c in calls if c.startswith("workspace list")] == [f"workspace list {OWN_EXPERIMENT.rpartition('/')[0]} -p prof -o json"]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("fail_on", ["workspace list", "workspace delete"])
+def test_remove_run_history_only_warns_when_the_folder_cannot_be_checked_or_removed(tmp_path, fail_on):
+    """The run history is already deleted, so a failure with its folder only warns and keeps the folder."""
+    result, _calls = _run_remove_run_history(tmp_path, *DELETE, FAIL_ON=fail_on)
+    assert result.returncode == 0, result.stderr
+    assert "Deleted this copy's run history" in result.stdout
+    assert "WARNING: left the folder" in result.stderr and "PERMISSION_DENIED" in result.stderr
+
+
+DEFAULT_FOLDER = "/Users/someone@example.org/mlflow_experiments/biosignals"   # for the stand-in's user
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("experiment, removed", [
+    (f"{DEFAULT_FOLDER}/biosignals-ecg12-afib-no_app-biosignals", True),
+    (f"/Workspace{DEFAULT_FOLDER}/biosignals-ecg12-afib-no_app-biosignals", True),     # the /Workspace alias
+    ("/Users//someone@example.org///mlflow_experiments/biosignals/x", True),          # repeated slashes
+    (f"{DEFAULT_FOLDER}//x", True),                                                    # a trailing slash
+    ("/Users/someone@example.org/own-history", False),                                 # home folder
+    ("/Workspace/Users/someone@example.org/own-history", False),
+    ("/Workspace/Shared/team/own-history", False),
+    ("/Shared/team/own-history", False),
+    ("/Users/someone@example.org/mlflow_experiments/own/x", False),                    # a custom path's folder
+    ("/Users/other@example.org/mlflow_experiments/biosignals/x", False),               # another user's default
+    (f"{DEFAULT_FOLDER}/../biosignals/x", False),                                      # a .. component
+    (f"{DEFAULT_FOLDER}/./x", False),                                                  # a . component
+])
+def test_remove_run_history_removes_only_the_default_folder(tmp_path, experiment, removed):
+    """After the delete, only the project default's folder of the user running the script is ever
+    listed and removed (non-recursively, as the canonical /Users/... path); any other folder stays
+    untouched, with a message."""
+    result, calls = _run_remove_run_history(tmp_path, *DELETE, FAKE_EXPERIMENT=experiment)
+    assert result.returncode == 0, result.stderr
+    assert "Deleted this copy's run history" in result.stdout
+    workspace = [c for c in calls if c.startswith("workspace")]
+    if removed:
+        assert workspace == [f"workspace list {DEFAULT_FOLDER} -p prof -o json", f"workspace delete {DEFAULT_FOLDER} -p prof"]
+    else:
+        assert workspace == [] and f"only {DEFAULT_FOLDER}, the project's default, is ever removed" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("flags, rerun", [
+    (PREVIEW, "./remove-run-history.sh -t no_app -p prof --delete"),
+    (("-t", "no_app", "-p", "my prof", "--var", "catalog=my cat", "--var=schema=s"),
+     "./remove-run-history.sh -t no_app -p my\\ prof --var catalog=my\\ cat --var=schema=s --delete"),
+])
+def test_remove_run_history_by_default_reports_and_deletes_nothing(tmp_path, flags, rerun):
+    """Without --delete the script makes the same checks, says what it would delete, and prints the
+    exact command (the same flags, shell-quoted, plus --delete) that deletes; no delete of any kind."""
+    result, calls = _run_remove_run_history(tmp_path, *flags)
+    assert result.returncode == 0, result.stderr
+    assert (f"Preview: would delete this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 2 runs, "
+            "all this copy's)") in result.stdout, result.stdout
+    assert "Nothing was deleted." in result.stdout and f"To delete it, run: {rerun}" in result.stdout
+    assert not [c for c in calls if "delete" in c or c.startswith("workspace")]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("delete", [True, False])
+def test_remove_run_history_deletes_this_copys_runs_across_a_redeploy(tmp_path, delete):
+    """After a destroy and a redeploy, older runs come from an earlier SETUP job, but they carry this
+    copy's deployment tag (any workspace id, the same bundle root path): the history is this copy's
+    and is deleted with --delete, and previewed without it."""
+    earlier = {"job": "111", "deployment": f"5555:{OWN_ROOT}"}
+    result, calls = _run_remove_run_history(tmp_path, *(DELETE if delete else PREVIEW),
+                                            FAKE_RUN_JOBS=json.dumps([earlier, earlier, "123"]))
+    assert result.returncode == 0, result.stderr
+    if delete:
+        assert f"Deleted this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 3 runs)." in result.stdout
+        assert "experiments delete-experiment exp-1 -p prof" in calls
+    else:
+        assert (f"Preview: would delete this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 3 runs, "
+                "all this copy's)") in result.stdout, result.stdout
+        assert not [c for c in calls if "delete" in c]
+
+
+def test_setup_runs_carry_the_deployment_tag_the_teardown_script_reads():
+    """One tag key: remove-run-history.sh's DEPLOYMENT_TAG is config.DEPLOYMENT_RUN_TAG, and every
+    notebook that starts MLflow runs (02_, 03_, 04_) reads the deployment_id parameter and sets the
+    tag from config.deployment_run_tags (test_setup_flow_local.py checks the runs carry it)."""
+    script = (DEMO_ROOT / "remove-run-history.sh").read_text()
+    assert f'DEPLOYMENT_TAG="{config.DEPLOYMENT_RUN_TAG}"' in script and '--arg tag "$DEPLOYMENT_TAG"' in script
+    for notebook in ("02_train_arr_model.py", "03_train_afib_model.py", "04_validate_and_promote.py"):
+        code = (DEMO_ROOT / "workflow" / notebook).read_text()
+        made = code.index("deployment_tags = config.deployment_run_tags(dbutils.widgets.get(config.DEPLOYMENT_ID_PARAM))")
+        assert made < code.index("mlflow.start_run(") and "**deployment_tags})" in code, notebook
+    assert config.deployment_run_tags("1:/root") == {config.DEPLOYMENT_RUN_TAG: "1:/root"}
+    with pytest.raises(ValueError):
+        config.deployment_run_tags("{{workspace.id}}:/root")
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+def test_remove_run_history_deletes_a_custom_name_whose_runs_are_all_this_setup_jobs(tmp_path):
+    """Any name (here one set by hand) is this copy's when every run came from this copy's SETUP job."""
+    result, _calls = _run_remove_run_history(tmp_path, *PREVIEW, FAKE_EXPERIMENT=CUSTOM_EXPERIMENT)
+    assert result.returncode == 0, result.stderr
+    assert (f"Preview: would delete this copy's run history: {CUSTOM_EXPERIMENT} (experiment id exp-1, 2 runs, "
+            "all this copy's)") in result.stdout, result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("deployed, stored", [(f"/Workspace{OWN_EXPERIMENT}", OWN_EXPERIMENT),
+                                              (OWN_EXPERIMENT, f"/Workspace{OWN_EXPERIMENT}"),
+                                              (f"/Workspace{OWN_EXPERIMENT}", f"/Workspace{OWN_EXPERIMENT}")])
+def test_remove_run_history_finds_the_experiment_with_or_without_workspace(tmp_path, deployed, stored):
+    """The job's path and the name MLflow stores may differ by a leading /Workspace (the same folder):
+    the script searches both forms and deletes the one it finds, as this copy's default."""
+    result, calls = _run_remove_run_history(tmp_path, *DELETE, FAKE_EXPERIMENT=deployed, FAKE_STORED_NAME=stored,
+                                            FAKE_RUN_JOBS='["123"]')
+    assert result.returncode == 0, result.stderr
+    searches = [c for c in calls if c.startswith("experiments search-experiments")]
+    assert f"name = '{OWN_EXPERIMENT}'" in searches[0]
+    assert len(searches) == (1 if stored == OWN_EXPERIMENT else 2)
+    assert "experiments delete-experiment exp-1 -p prof" in calls
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("fake, message", [
+    ({"FAKE_EXPERIMENT": SHARED_EXPERIMENT}, "Kept your run history: other copies may use it"),
+    ({"FAKE_EXPERIMENT": "/Users/someone@example.org/biosignals-ecg12-afib"}, "Kept your run history: other copies may use it"),
+    # Any name, this copy's default included (another copy can point its mlflow_experiment at it): a
+    # run of another job, a run with no tag, or a run tagged with another copy's deployment is kept.
+    *(({"FAKE_EXPERIMENT": name, "FAKE_RUN_JOBS": jobs}, "has runs that are not this copy's: run-1.")
+      for name in (OWN_EXPERIMENT, CUSTOM_EXPERIMENT)
+      for jobs in ('["123", "456"]', '["123", null]',
+                   json.dumps(["123", {"job": "999", "deployment": f"1111:{OWN_ROOT.replace('someone@', 'other@')}"}]),
+                   json.dumps(["123", {"job": "999", "deployment": f"1111:{OWN_ROOT.replace('no_app', 'full')}"}]))),
+    ({"FAKE_SETUP_JOB_ID": ""}, "Kept your run history: this copy's SETUP job (target no_app) is not deployed"),
+    ({"FAKE_JOB_GONE": "1"}, "Kept your run history: this copy's SETUP job (123) no longer exists"),
+    ({"FAKE_EXPERIMENT": "/Users/o'brien@example.org/x/y"}, "Kept your run history: its name has a quote in it"),
+    ({"FAKE_EXPERIMENT_ID": ""}, f"No run history to remove: {OWN_EXPERIMENT} does not exist (or was already deleted)."),
+    ({"FAKE_RUN_JOBS": "[]"}, f"No run history to remove: {OWN_EXPERIMENT} has no runs. Left as it is."),
+])
+@pytest.mark.parametrize("delete", [True, False])
+def test_remove_run_history_keeps_what_may_not_be_this_copys(tmp_path, fake, message, delete):
+    """When it is not sure the experiment is this copy's alone (the old shared name, a run of another
+    job or of none, no deployed SETUP job), or there is nothing to delete, the script deletes nothing,
+    says why and ends without an error, so the teardown goes on, with --delete or without it (then
+    marked as a preview). Where it cannot check, it says how to delete by hand."""
+    result, calls = _run_remove_run_history(tmp_path, *(DELETE if delete else PREVIEW), **fake)
+    assert result.returncode == 0, result.stderr
+    if not delete:
+        message = message.replace("Kept your", "Preview: would keep your").replace("No run", "Preview: No run")
+        assert result.stdout.startswith("Preview: "), result.stdout
+    assert message in result.stdout, result.stdout
+    assert not [c for c in calls if "delete" in c or c.startswith("workspace")]
+    if "not this copy's" in message:          # it found the experiment: the exact command
+        assert "delete it with: databricks experiments delete-experiment exp-1 -p prof" in result.stdout
+    elif message.startswith("Kept"):
+        assert "To delete it by hand: open Experiments in the workspace" in result.stdout
+    assert "To delete it, run:" not in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
+@pytest.mark.parametrize("flags, fail_on", [
+    *((flags, fail_on) for flags in (DELETE, PREVIEW)
+      for fail_on in ("bundle summary", "jobs get", "experiments search-experiments", "experiments search-runs",
+                      "current-user me")),
+    (DELETE, "experiments delete-experiment"),
+])
+def test_remove_run_history_stops_with_databricks_message_on_an_error(tmp_path, flags, fail_on):
+    """Any other failure (here PERMISSION_DENIED) stops the script with Databricks' message, and no
+    later call is made, with --delete or without it."""
+    result, calls = _run_remove_run_history(tmp_path, *flags, FAIL_ON=fail_on)
+    assert result.returncode == 1, result.stdout
+    assert "PERMISSION_DENIED" in result.stderr and "Nothing was deleted." in result.stderr, result.stderr
+    assert calls[-1].startswith(fail_on) and "Deleted" not in result.stdout
+
+
+@pytest.mark.parametrize("flags", [("-p", "prof"), ("-t", "no_app"), ("-t", "no_app", "-p"), ("-t", "no_app", "-p", "prof", "--bad"),
+                                   ("-p", "prof", "--delete"), (*PREVIEW, "--dry-run")])
+def test_remove_run_history_needs_its_target_and_profile(tmp_path, flags):
+    """Without -t and -p (or with an unknown argument, such as the removed --dry-run) the script stops
+    before any CLI call."""
+    result, calls = _run_remove_run_history(tmp_path, *flags)
+    assert result.returncode == 2 and "ERROR:" in result.stderr and calls == []
+
+
+def test_remove_run_history_help_says_it_deletes_only_with_delete(tmp_path):
+    """-h starts with: it previews by default and deletes only with --delete; then the usage. It
+    calls nothing."""
+    result, calls = _run_remove_run_history(tmp_path, "-h")
+    assert result.returncode == 0 and calls == []
+    assert result.stdout.startswith("Previews by default; deletes only with --delete"), result.stdout
+    assert "[--delete]" in result.stdout
 
 
 def test_remove_after_tags_the_jobs_with_no_date_committed():
@@ -981,15 +1502,17 @@ WORKSPACE_SPECIFIC = {
 
 def test_no_workspace_specific_values_in_committed_files():
     """No host, personal path, email, internal mirror or workspace / dashboard id in any project file,
-    lockfiles included (ids are not checked in lockfiles: their hashes look alike)."""
+    lockfiles included (ids are not checked in lockfiles: their hashes look alike), nor in the
+    repo-root agent files that point to this project (the skill's two copies and AGENTS.md)."""
     paths = [p for p in _project_files() if p != Path(__file__).resolve()]
     assert len(paths) > 60 and DEMO_ROOT / "app" / "uv.lock" in paths and DEMO_ROOT / "app" / "bun.lock" in paths
+    paths += [path for path in REPO_ROOT_FILES[:3] if path.is_file()]   # absent when the project is used alone
     for path in paths:
         for number, line in enumerate(path.read_text().splitlines(), 1):
             for what, pattern in WORKSPACE_SPECIFIC.items():
                 if what == "workspace or dashboard id" and path.suffix in {".lock", ".json"}:
                     continue
-                assert not pattern.search(line), f"{what}: {path.relative_to(DEMO_ROOT)}:{number}: {line.strip()[:100]}"
+                assert not pattern.search(line), f"{what}: {path.relative_to(REPO_ROOT)}:{number}: {line.strip()[:100]}"
 
 
 DASHBOARD = DEMO_ROOT / "dashboards" / "ecg12_afib.lvdash.json"

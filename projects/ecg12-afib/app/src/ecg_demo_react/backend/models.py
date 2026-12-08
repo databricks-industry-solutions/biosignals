@@ -107,6 +107,16 @@ class RateLimitedOut(BaseModel):
     detail: RateLimited
 
 
+class Unavailable(BaseModel):
+    """Why the app refused a call before querying any endpoint because it could not check its own
+    rate limit (its counter file failed): the ``detail`` of /api/analyze's 503 in that case."""
+    message: str               # shown to the user as is
+
+
+class UnavailableOut(BaseModel):
+    detail: Unavailable
+
+
 class EndpointStatus(BaseModel):
     """One endpoint's answer to a warm-up ping."""
     endpoint: str

@@ -12,3 +12,9 @@ By submitting a contribution to this repository, you certify that:
    Your contribution does not include anything you don’t have permission to share publicly.
 
 If you are contributing on behalf of an organization, you confirm that you have the authority to do so. You agree to confirm these terms in your pull request. Any request that does not explicitely accept the terms will be assumed to have accepted. 
+
+### Continuous integration credentials
+
+The bundle check on pull requests (`.github/workflows/databricks-ci.yml`) uses the repository's
+`DATABRICKS_TOKEN` while it reads the pull request's configuration. Use a token with the least
+access that works: a service principal in a test workspace, with no access to production data.

@@ -17,6 +17,9 @@ Built with [`apx`](https://github.com/databricks-solutions/apx) 0.3.8. `pyprojec
   app-warmup`) and returns each one's status (`ready` / `cold` / `error`); `/api/app-config` gives
   the UI its deep-link names (endpoint and model pages, the DAILY job, the `@champion` label) and its
   time limits.
+- **Who can use it.** Every member of `viewer_group` (default: every workspace user). They call the
+  models with the app's own access. In a shared workspace, set a narrower group
+  ([Configuration](../docs/configuration.md)).
 - **Scale-to-zero.** Both endpoints scale to zero when idle, and a cold one can take a minute or
   more to answer. Every endpoint call is bounded by `SERVING_TIMEOUT_S` (`common/config.py`, set as
   the databricks-sdk `http_timeout_seconds` and `retry_timeout_seconds` of a dedicated serving
@@ -29,12 +32,15 @@ Built with [`apx`](https://github.com/databricks-solutions/apx) 0.3.8. `pyprojec
   `/api/analyze` allows 10 requests per user and 60 from all users together in any 60 s;
   `/api/warmup` 12 and 60 in any `WARMUP_INTERVAL_S`; `/api/generate` (no endpoint call, but an ECG
   synthesized on the app's CPU) 30 and 120 in any 60 s. A refused call gets a 429 with a `Retry-After` header and a message, before
-  any endpoint is queried. A user is the `X-Forwarded-User` header the Databricks Apps proxy sets
+  any endpoint is queried. If the app cannot count requests, it refuses `/api/analyze` (503) rather
+  than call the models without a limit. A user is the `X-Forwarded-User` header the Databricks Apps proxy sets
   (locally: the client address). When both endpoints answered a warm-up ping less than half of
   `WARMUP_INTERVAL_S` ago, `/api/warmup` answers from that ping without a new query and without
   counting it, so many open tabs still query each endpoint about once per interval. The counts and
   that last answer live in one SQLite file in the system temp folder (`backend/shared_state.py`),
   so both uvicorn workers (`app.yml`) share them.
+- **Security headers** (`backend/core/_factory.py`). The browser loads the app's files and shows
+  dashboards from this workspace.
 - **Errors.** An ECG that is not 12 leads × 2500 samples of finite numbers is a 422. An endpoint
   error, an endpoint answer the app cannot read or a failed connection is a 502 whose message
   points to the app's logs; the endpoint's own error text goes to the log, not to the user.

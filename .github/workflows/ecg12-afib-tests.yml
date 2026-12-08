@@ -1,0 +1,57 @@
+name: ecg12-afib tests
+
+# Pull requests only. Runs the ecg12-afib project's local test suite with its own runner,
+# dev/tests/run_tests_python311.sh (Python 3.11, every test dependency pinned in the script), when
+# the pull request changes the project, the repository's AGENTS.md or the agent skill's two copies
+# (a test checks the copies match), or this workflow. It needs no workspace credentials and never
+# contacts a workspace: tests that need a tool the runner lacks (for example the Databricks CLI)
+# skip themselves.
+#
+# The runner needs uv (astral-sh/setup-uv, pinned version, with its package cache keyed on the
+# test runner's pins, so later runs do not download torch and pyspark again) and a Java runtime for
+# the local Spark tests (pyspark 3.5.3 runs on Java 17).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "projects/ecg12-afib/**"
+      - "AGENTS.md"
+      - ".agents/skills/**"
+      - ".claude/skills/**"
+      - ".github/workflows/ecg12-afib-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ecg12-afib-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ecg12-afib test suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.2"
+          enable-cache: true
+          cache-dependency-glob: projects/ecg12-afib/dev/tests/run_tests_python311.sh
+
+      - name: Run the test suite (dev/tests/run_tests_python311.sh)
+        working-directory: projects/ecg12-afib
+        run: bash dev/tests/run_tests_python311.sh

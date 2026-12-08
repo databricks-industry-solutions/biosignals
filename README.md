@@ -1,6 +1,6 @@
 [![Databricks](https://img.shields.io/badge/Databricks-Solution_Accelerator-FF3621?style=for-the-badge&logo=databricks)](https://databricks.com)
-[![Unity Catalog](https://img.shields.io/badge/Unity_Catalog-Enabled-00A1C9?style=for-the-badge)](https://docs.databricks.com/en/data-governance/unity-catalog/index.html)
-[![Serverless](https://img.shields.io/badge/Serverless-Compute-00C851?style=for-the-badge)](https://docs.databricks.com/en/compute/serverless.html)
+[![Unity Catalog](https://img.shields.io/badge/Unity_Catalog-Enabled-00A1C9?style=for-the-badge)](https://docs.databricks.com/aws/en/data-governance/unity-catalog/)
+[![Serverless](https://img.shields.io/badge/Serverless-Compute-00C851?style=for-the-badge)](https://docs.databricks.com/aws/en/compute/serverless/)
 
 # Biosignals - Databricks Solution Accelerator
 
@@ -40,17 +40,11 @@ dashboards, its own bundle (`databricks.yml`).
 ## Installation Guidelines
 
 Each project's own docs say how to deploy it. For `ecg12-afib`,
-[docs/deploy.md](projects/ecg12-afib/docs/deploy.md#deploy) has three paths:
-[Path 1a](projects/ecg12-afib/docs/deploy.md#path-1a-jobs-and-dashboard-from-the-workspace)
-deploys the jobs and dashboard from the workspace (clone this repository into the workspace as a Git
-folder, set the required variables in an uncommitted `variable-overrides.json`, deploy from the Asset
-Bundle Editor),
-[Path 1b](projects/ecg12-afib/docs/deploy.md#path-1b-jobs-and-dashboard-from-the-cli) deploys the
-same from the CLI, and
-[Path 2](projects/ecg12-afib/docs/deploy.md#path-2-everything-including-the-app-from-the-cli) deploys
-everything, including the app, with `deploy.sh` from your laptop. Step-by-step for macOS and
-Windows: [projects/ecg12-afib/docs/quickstart.md](projects/ecg12-afib/docs/quickstart.md).
-Deploy a given deployment one way only ([Pick one way to deploy](projects/ecg12-afib/docs/deploy.md#pick-one-way-to-deploy)).
+[docs/deploy.md](projects/ecg12-afib/docs/deploy.md#deploy) has two paths, both from the CLI:
+[Path 1](projects/ecg12-afib/docs/deploy.md#path-1-jobs-and-dashboard) deploys the jobs and
+dashboard, and [Path 2](projects/ecg12-afib/docs/deploy.md#path-2-everything-including-the-app)
+deploys everything, including the app, with `deploy.sh`. Step-by-step for macOS and Linux (Windows:
+Ubuntu in WSL): [projects/ecg12-afib/docs/quickstart.md](projects/ecg12-afib/docs/quickstart.md).
 Projects create billable resources; each README says which, and how to remove them.
 
 ## Contributing

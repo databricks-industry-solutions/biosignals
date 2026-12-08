@@ -46,13 +46,17 @@ _UC_IDENTIFIER_MAX = 255                # Unity Catalog's limit on an object nam
 DEPLOYMENT_TABLE = "ecg12_afib_deployment"
 DEPLOYMENT_ID_PARAM = "deployment_id"
 DEPLOYMENT_ID_COL = "deployment_id"
+# Tag on every MLflow run of the SETUP job (deployment_run_tags): this deployment's identity. It
+# stays the same when the copy is destroyed and deployed again (same bundle root path), so
+# remove-run-history.sh can tell this copy's runs, from any of its SETUP jobs, from anyone else's.
+DEPLOYMENT_RUN_TAG = "ecg12_afib.deployment_id"
 
 # --- MLflow experiment (tracking, not the model registry) ---------------------------------
 # Every MLflow run of the SETUP job (02_, 03_ train; 04_ gate) is logged to ONE experiment, the
-# MLFLOW_EXPERIMENT_PARAM job parameter from the bundle's `mlflow_experiment` variable (default
-# /Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib). It is a plain workspace
-# path, not a bundle resource, so it outlives `bundle destroy` and run history accrues across
-# redeploys. tracking.use_experiment creates it on first use, and its parent folders first (the
+# MLFLOW_EXPERIMENT_PARAM job parameter from the bundle's `mlflow_experiment` variable (default,
+# one per copy: /Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>).
+# It is a plain workspace path, not a bundle resource, so it outlives `bundle destroy` and run
+# history accrues across redeploys. tracking.use_experiment creates it on first use, and its parent folders first (the
 # workspace mkdirs call creates every missing level): an identity may have no home folder yet
 # (e.g. a service principal), and MLflow does not create a missing parent folder.
 # Without it each notebook would log to its own notebook experiment inside the bundle's folder,
@@ -262,19 +266,24 @@ def resolve_deployment_id(value: str | None) -> str:
 
 def resolve_mlflow_experiment(value: str | None) -> str:
     """The ``mlflow_experiment`` parameter, checked: an absolute workspace path inside a folder, such
-    as ``/Users/<user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib`` (Databricks names
-    experiments by path; the folder
-    is created when missing); empty, not in a folder, or unresolved (a ``{{...}}`` / ``${...}``
-    reference) is refused, so a run never falls back to the notebook's own experiment, which
-    ``bundle destroy`` deletes."""
+    as ``/Users/<user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib-no_app-biosignals``
+    (Databricks names experiments by path; the folder is created when missing); empty, not in a
+    folder, or unresolved (a ``{{...}}`` / ``${...}`` reference) is refused, so a run never falls
+    back to the notebook's own experiment, which ``bundle destroy`` deletes."""
     value = (value or "").strip()
     folder, name = value.rpartition("/")[::2]
     if not (value.startswith("/") and folder and name) or "{{" in value or "${" in value:
         raise ValueError(f"{MLFLOW_EXPERIMENT_PARAM}={value!r}: the SETUP job passes the bundle's "
                          "`mlflow_experiment` variable, an absolute workspace path; when running a notebook "
-                         "by hand, type e.g. "
-                         "/Users/<your user name>/mlflow_experiments/biosignals/biosignals-ecg12-afib into the widget")
+                         "by hand, type e.g. /Users/<your user name>/mlflow_experiments/biosignals/"
+                         "biosignals-ecg12-afib-no_app-biosignals into the widget")
     return value
+
+
+def deployment_run_tags(value: str | None) -> dict[str, str]:
+    """The MLflow run tag naming this deployment (DEPLOYMENT_RUN_TAG), from the checked
+    ``deployment_id`` parameter (resolve_deployment_id)."""
+    return {DEPLOYMENT_RUN_TAG: resolve_deployment_id(value)}
 
 
 def resolve_run_date(value: str | None) -> dt.date:

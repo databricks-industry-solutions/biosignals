@@ -97,6 +97,12 @@ export interface ServingError {
 export interface ServingErrorOut {
     detail: ServingError;
 }
+export interface Unavailable {
+    message: string;
+}
+export interface UnavailableOut {
+    detail: Unavailable;
+}
 export interface ValidationError {
     ctx?: Record<string, unknown>;
     input?: unknown;

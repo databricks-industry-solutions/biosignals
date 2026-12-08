@@ -68,7 +68,7 @@
 # MAGIC | `bio_ecg12_afib` | accuracy ≥ 0.95, ROC AUC ≥ 0.98, sensitivity ≥ 0.95, share of Other (sinus tachycardia) called AFib ≤ 0.05 |
 # MAGIC
 # MAGIC MLflow records each step, all in one experiment (bundle variable `mlflow_experiment`, default
-# MAGIC `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib`, kept when the bundle is destroyed): the training runs
+# MAGIC `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>`, kept when the bundle is destroyed): the training runs
 # MAGIC (params, per-epoch and final validation metrics,
 # MAGIC tags, the layer table `model_architecture.md`, the model with signature + input example), the
 # MAGIC gate run (thresholds, hold-out metrics, and per model under `holdout_eval/<model>/` a confusion

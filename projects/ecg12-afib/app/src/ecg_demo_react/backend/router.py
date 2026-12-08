@@ -35,9 +35,11 @@ from .models import (
     RateLimitedOut,
     ServingError,
     ServingErrorOut,
+    Unavailable,
+    UnavailableOut,
     WarmupResponse,
 )
-from .shared_state import SharedState
+from .shared_state import RateLimitStoreError, SharedState
 
 router = create_router()
 
@@ -49,12 +51,15 @@ RHYTHM_LABELS = {
 }
 
 # The replies /api/analyze can end in besides 200 and 422: the app's own rate limit (429, a
-# RateLimited `detail`) or a failed endpoint call (429 / 502 / 503, a ServingError `detail`).
+# RateLimited `detail`; 503, an Unavailable `detail`, when the limit cannot be checked) or a failed
+# endpoint call (429 / 502 / 503, a ServingError `detail`).
 ANALYZE_ERRORS: dict[int | str, dict[str, Any]] = {
     429: {"model": RateLimitedOut | ServingErrorOut,
           "description": "Too many requests to this app (RateLimited), or an endpoint is rate-limiting requests"},
     502: {"model": ServingErrorOut, "description": "An endpoint returned an error, or an answer the app cannot read"},
-    503: {"model": ServingErrorOut, "description": "An endpoint did not answer in time (waking from scale-to-zero)"},
+    503: {"model": ServingErrorOut | UnavailableOut,
+          "description": ("An endpoint did not answer in time (waking from scale-to-zero), or the app cannot check "
+                          "its rate limit (Unavailable)")},
 }
 WARMUP_ERRORS: dict[int | str, dict[str, Any]] = {
     429: {"model": RateLimitedOut, "description": "Too many warm-up pings to this app"},
@@ -72,6 +77,8 @@ class _Limit:
     per_caller: int
     total: int
     window_s: int
+    # When the counts cannot be read or written: refuse the call (503) instead of letting it through.
+    refuse_on_error: bool = False
 
 
 # Each /api/analyze makes up to two endpoint calls; one person clicking Triage -> Classify (the UI
@@ -80,7 +87,10 @@ class _Limit:
 # MAX_COLD_PINGS (routes/index.tsx) = 9 while the endpoints wake, then one every WARMUP_INTERVAL_S.
 # /api/generate queries no endpoint but synthesizes an ECG on the app's own CPU; the UI asks for one
 # when the page loads and at each New reading click, well below 30 a minute for one person.
-ANALYZE_LIMIT = _Limit("analyze", "Triage -> Classify requests", per_caller=10, total=60, window_s=60)
+# /api/analyze is refused when its limit cannot be checked, so the endpoints are never called
+# without one; /api/generate and /api/warmup are let through (no endpoint call, or one cheap ping).
+ANALYZE_LIMIT = _Limit("analyze", "Triage -> Classify requests", per_caller=10, total=60, window_s=60,
+                       refuse_on_error=True)
 GENERATE_LIMIT = _Limit("generate", "new readings", per_caller=30, total=120, window_s=60)
 WARMUP_LIMIT = _Limit("warmup", "warm-up pings", per_caller=12, total=60, window_s=config.WARMUP_INTERVAL_S)
 # When both endpoints answered a warm-up ping less than this long ago, /api/warmup answers from that
@@ -144,9 +154,16 @@ def _caller(request: Request) -> str:
 
 def _admit(state: SharedState, request: Request, limit: _Limit) -> None:
     """Count this call against ``limit``, or refuse it: a 429 with a RateLimited detail and a
-    Retry-After header."""
-    refusal = state.admit(limit.route, _caller(request), per_caller=limit.per_caller, total=limit.total,
-                          window_s=limit.window_s)
+    Retry-After header, or, when the counts cannot be checked and ``limit.refuse_on_error``, a 503
+    with an Unavailable detail."""
+    try:
+        refusal = state.admit(limit.route, _caller(request), per_caller=limit.per_caller, total=limit.total,
+                              window_s=limit.window_s, refuse_on_error=limit.refuse_on_error)
+    except RateLimitStoreError:
+        raise HTTPException(status_code=503, detail=Unavailable(
+            message=("The app cannot check its request limit right now, so it sent nothing to the models. "
+                     "Try again in a minute. If it keeps happening, check the app's logs."),
+        ).model_dump()) from None
     if refusal is None:
         return
     retry_after_s = max(1, math.ceil(refusal.retry_after_s))

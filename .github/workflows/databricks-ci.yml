@@ -9,6 +9,9 @@ name: Validate project bundles
 # DATABRICKS_HOST and the secret DATABRICKS_TOKEN. Every changed project's databricks.yml is parsed
 # without credentials first. Without credentials (for example on a pull request from a fork), the
 # workspace-backed validation is skipped with a warning annotation and an explicit job summary.
+# The token is used while validating configuration from the pull request's branch, so give it the
+# least access that works: a service principal's token in a test workspace, with no rights to
+# production data (CONTRIBUTING.md).
 #
 # Variables without a default (such as ecg12-afib's catalog and warehouse_id) get placeholder
 # values: validate checks the configuration, not that the catalog or warehouse exist. Targets
@@ -20,6 +23,8 @@ on:
     branches: [main]
     paths:
       - "projects/**"
+      - ".github/requirements-ci.in"
+      - ".github/requirements-ci.txt"
       - ".github/workflows/databricks-ci.yml"
 
 permissions:
@@ -121,10 +126,10 @@ jobs:
             echo "No workspace-backed validation ran for this project. Maintainers can configure both repository credentials to enable it."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: databricks/setup-cli@9b64c94a6d2b2e830592d80e9f14c26d32b42ad7   # v1.20.0
+      - uses: databricks/setup-cli@483500c487a296b26b5875a07decbd6e7b1b58c5   # v1.24.0
         if: steps.credentials.outputs.available == 'true'
         with:
-          version: 1.20.0
+          version: 1.24.0
 
       - name: databricks bundle validate --strict (default target, placeholder variables)
         if: steps.credentials.outputs.available == 'true'

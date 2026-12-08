@@ -8,7 +8,9 @@ in a thread pool). BEGIN IMMEDIATE makes each count-and-record step atomic acros
 
 Standard library only. The file is created at startup (an error there stops the app); if it
 cannot be read or written later, the error is logged and the call is let through (no limit, no
-cache hit): a broken counter file never blocks the demo.
+cache hit), except where the caller asks to refuse instead (``admit(..., refuse_on_error=True)``,
+which /api/analyze uses so its endpoint calls are never unlimited): it then raises
+RateLimitStoreError.
 """
 from __future__ import annotations
 
@@ -29,6 +31,11 @@ CREATE INDEX IF NOT EXISTS calls_by_route ON calls (route, at);
 CREATE INDEX IF NOT EXISTS calls_by_caller ON calls (route, caller, at);
 CREATE TABLE IF NOT EXISTS ready (endpoint TEXT PRIMARY KEY, at REAL NOT NULL, seconds REAL NOT NULL);
 """
+
+
+class RateLimitStoreError(Exception):
+    """The rate-limit counts could not be read or written, and the caller asked to refuse the call
+    rather than let it through unlimited (``admit(..., refuse_on_error=True)``)."""
 
 
 @dataclass(frozen=True)
@@ -63,10 +70,13 @@ class SharedState:
         finally:
             db.close()
 
-    def admit(self, route: str, caller: str, *, per_caller: int, total: int, window_s: float) -> Refusal | None:
+    def admit(self, route: str, caller: str, *, per_caller: int, total: int, window_s: float,
+              refuse_on_error: bool = False) -> Refusal | None:
         """Count one call to ``route`` by ``caller`` if, over the last ``window_s`` seconds, the
         caller has made fewer than ``per_caller`` such calls and all callers fewer than ``total``;
-        otherwise count nothing and return why (the caller's limit is checked first)."""
+        otherwise count nothing and return why (the caller's limit is checked first). If the
+        counts cannot be read or written, the error is logged and the call is let through, or,
+        with ``refuse_on_error``, RateLimitStoreError is raised."""
         try:
             with self._connect() as db:
                 now = self._clock()
@@ -91,7 +101,10 @@ class SharedState:
                     db.execute("ROLLBACK")
                     raise
                 return refusal
-        except sqlite3.Error:
+        except sqlite3.Error as err:
+            if refuse_on_error:
+                logger.exception("rate-limit store %s failed; refusing the %s call", self._path, route)
+                raise RateLimitStoreError(route) from err
             logger.exception("rate-limit store %s failed; letting the %s call through", self._path, route)
             return None
 

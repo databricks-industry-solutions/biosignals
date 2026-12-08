@@ -10,7 +10,7 @@
 # script and the bundle never disagree about a value.
 #
 # Steps (each one fails loudly and stops the script):
-#   1. prerequisites: apx 0.3.8 (with its bun), uv, Databricks CLI >= 0.286.0, jq, python3, a
+#   1. prerequisites: apx 0.3.8 (with its bun), uv, Databricks CLI >= 1.23.0, jq, python3, a
 #      profile that authenticates and whose workspace_id line, if it has one, is the workspace its
 #      host connects to (else step 6's bundle summary fails), and (unless --skip-embed-allowlist)
 #      that it can read the workspace's dashboard-embedding settings step 9 changes: a caller who
@@ -19,9 +19,15 @@
 #   3. databricks bundle validate --strict -t full (fails when catalog or warehouse_id has no
 #      value), then the resolved values are read and checked (catalog and schema: letters, digits
 #      and underscores; the warehouse id, the endpoint prefix, the MLflow experiment,
-#      embed_credentials, remove_after), with the same check the flags get before step 1,
-#      then databricks bundle plan -t full (prints what the deploy will add, change or delete; stops
-#      with a hint when the folder's deployment state belongs to another workspace)
+#      embed_credentials, remove_after), with the same check the flags get before step 1 (a
+#      warning, not a stop, when embed_credentials is true and viewer_group is users),
+#      then databricks bundle plan -t full (prints what the deploy will create, change or delete;
+#      stops with a hint when the folder's deployment state belongs to another workspace). A first
+#      deploy, or a redeploy that only creates and updates with the same schema and endpoint prefix,
+#      goes on. It asks "Continue? [y/N]" only when the plan recreates or deletes something already
+#      deployed, or when the deployed jobs use another schema or endpoint prefix than the settings
+#      (or the plan does not show theirs): --yes answers yes; without a terminal to ask (CI, an
+#      agent) it stops
 #   4. databricks bundle deploy -t full (creates the jobs, the dashboard and the app; grants the
 #      viewer group CAN_READ on the dashboard and CAN_USE on the app, from databricks.yml)
 #   5. run the SETUP job and wait for it: training data, both models, the validation gate, the two
@@ -45,9 +51,12 @@
 #      other (the later one wins). --skip-embed-allowlist makes no settings call at all and prints
 #      what an admin must add.
 #
-# Re-running is safe: every step updates in place (SETUP retrains and re-gates the models).
-# Remove it as docs/teardown.md describes: check the schema's owner first; `databricks
-# bundle destroy -t full ...` removes only the jobs, the dashboard and the app.
+# Re-running with the same settings updates everything in place without asking (SETUP retrains
+# and re-gates the models); step 3 asks first when a redeploy would delete, recreate or move what
+# is deployed to another schema or endpoint prefix (give --yes once you have reviewed the plan).
+# Remove it as docs/teardown.md describes: check the schema's owner first, remove the run history
+# (remove-run-history.sh) before `databricks bundle destroy -t full ...`, which removes only the
+# jobs, the dashboard and the app.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -69,9 +78,9 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
   --endpoint-prefix PREFIX    serving endpoints PREFIX_arr and PREFIX_afib (default: bio_ecg12);
                               endpoint names are workspace-wide, so use a value no other
                               deployment in the workspace uses
-  --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs
-                              (default: /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib);
-                              outlives bundle destroy
+  --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs;
+                              outlives bundle destroy. Default:
+                              /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib-full-<schema>
   --app-name NAME             app name (default: ecg12-demo; app names are workspace-wide)
   --viewer-group GROUP        group that may view the dashboard and use the app (default: users)
   --embed-credentials BOOL    true (default, synthetic data only): dashboard viewers query with the
@@ -83,12 +92,17 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
                               so its Ask Genie sees the tables SETUP and DAILY created
   --skip-embed-allowlist      do not change the dashboard-embedding allowlist (not a workspace
                               admin); the script prints the domain an admin must add
+  --yes                       answer yes when step 3 asks (it asks only when the plan deletes or
+                              replaces something already deployed, or moves the jobs to another
+                              schema or endpoint prefix; it also asks if it cannot read the
+                              deployed settings). Read the plan first. Without --yes and with no
+                              terminal, the script stops there
   -h, --help                  show this help
 USAGE
 }
 
 PROFILE="" CATALOG="" WAREHOUSE_ID="" SCHEMA="" ENDPOINT_PREFIX="" MLFLOW_EXPERIMENT="" APP_NAME="" VIEWER_GROUP=""
-EMBED_CREDENTIALS="" REMOVE_AFTER="" RUN_DAILY=0 SKIP_ALLOWLIST=0
+EMBED_CREDENTIALS="" REMOVE_AFTER="" RUN_DAILY=0 SKIP_ALLOWLIST=0 ASSUME_YES=0
 # A flag that takes a value takes the next argument, which must be there, not empty and not another
 # flag: otherwise the script stops here, instead of taking the next flag as the value.
 need_value() {
@@ -108,6 +122,7 @@ while [[ $# -gt 0 ]]; do
     --remove-after) need_value "$@"; REMOVE_AFTER="$2"; shift 2 ;;
     --run-daily) RUN_DAILY=1; shift ;;
     --skip-embed-allowlist) SKIP_ALLOWLIST=1; shift ;;
+    --yes) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
@@ -207,12 +222,13 @@ apx_version=$(apx --version 2>/dev/null | grep -Eo 'apx [0-9]+\.[0-9]+\.[0-9]+[^
 [[ "$apx_version" == "apx 0.3.8" ]] || fail "need apx 0.3.8 exactly, found '${apx_version:-none}'."
 apx bun --version >/dev/null 2>&1 || fail "apx's bun does not run ('apx bun --version'); reinstall apx 0.3.8."
 cli_version=$(databricks --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
-# The oldest CLI with every command and flag used here and in the docs: `bundle validate --strict`
-# is in 0.286.0 and later (dataset_catalog / dataset_schema on dashboard resources, `lakeview
-# publish` sending embed_credentials false, and a public `bundle plan` are older).
-python3 - "$cli_version" <<'PY' || fail "need Databricks CLI >= 0.286.0, found $cli_version."
+# The docs ask for the latest CLI (tested with 1.24.0). 1.23.0 is the oldest this script accepts:
+# an older one stops with "... does not support: deployment_history_shadow" on a bundle folder the
+# workspace's bundle editor has deployed to (every other command and flag used here, such as `bundle
+# validate --strict`, is older).
+python3 - "$cli_version" <<'PY' || fail "need Databricks CLI 1.23.0 or later (use the latest), found $cli_version. Update it: https://docs.databricks.com/aws/en/dev-tools/cli/install"
 import sys
-sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (0, 286, 0) else 1)
+sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (1, 23, 0) else 1)
 PY
 me=$(databricks current-user me -p "$PROFILE" -o json | jq -r '.userName') \
   || fail "profile '$PROFILE' does not authenticate: run 'databricks auth login -p $PROFILE'."
@@ -297,6 +313,7 @@ ENDPOINT_PREFIX=$(resolved_var endpoint_prefix)
 MLFLOW_EXPERIMENT=$(resolved_var mlflow_experiment)
 APP_NAME=$(resolved_var app_name)
 EMBED_CREDENTIALS=$(resolved_var embed_credentials)
+VIEWER_GROUP=$(resolved_var viewer_group)
 WAREHOUSE_ID=$(resolved_var warehouse_id)
 REMOVE_AFTER=$(resolved_var remove_after)
 echo "catalog.schema: $CATALOG.$SCHEMA; app: $APP_NAME; MLflow experiment: $MLFLOW_EXPERIMENT"
@@ -305,6 +322,10 @@ echo "catalog.schema: $CATALOG.$SCHEMA; app: $APP_NAME; MLflow experiment: $MLFL
 # is deployed.
 check_values "catalog=$CATALOG" "schema=$SCHEMA" "warehouse_id=$WAREHOUSE_ID" "endpoint_prefix=$ENDPOINT_PREFIX" \
   "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" || exit 1
+# The defaults share the dashboard with everyone and run it as the deployer: a warning, not a stop.
+if [[ "$EMBED_CREDENTIALS" == true && "$VIEWER_GROUP" == users ]]; then
+  echo "WARNING: every workspace user can see the dashboard, with your access (viewer_group users, embed_credentials true). Fine for this synthetic demo. Before using real data, set embed_credentials to false and viewer_group to a narrower group (docs/dashboard.md)." >&2
+fi
 # Endpoint names from the single source of truth, common/config.py: <prefix>_arr / <prefix>_afib.
 endpoints=$(python3 -c 'import sys; sys.path.insert(0, "."); from common import config
 print(*config.endpoint_names(sys.argv[1]))' "$ENDPOINT_PREFIX")
@@ -313,8 +334,58 @@ echo "serving endpoints: $ARR_ENDPOINT, $AFIB_ENDPOINT (workspace-wide names; th
 # The plan shows what step 4 will change, before it changes anything. A folder deployed to another
 # workspace before keeps that workspace's deployment state in .databricks/bundle/full/, and plan can
 # stop on it (for example "lineage mismatch in state files").
-databricks bundle plan "${BUNDLE[@]}" \
+# Read as JSON (`-o json`: {"plan": {"resources.<type>.<key>": {"action": ...}}}), with the CLI's own
+# action names and counting (bundle/deployplan in github.com/databricks/cli): create; skip (no
+# change); update, update_id and resize change; recreate deletes and creates; a delete marked gone
+# or state_only touches only the deployment state, so it is no change in the workspace.
+plan=$(databricks bundle plan -o json "${BUNDLE[@]}") \
   || hint "databricks bundle plan failed (its message is above). If you deployed this folder to another workspace before, use a fresh clone or delete .databricks/bundle/full/ (move out a variable-overrides.json first if you keep one there)."
+# Only the plan JSON goes on: an object with a "plan" object, or with no "plan" at all (the CLI
+# leaves out an empty one, json:"plan,omitzero") but its plan_version (NewPlanDirect sets it,
+# bundle/deployplan/plan.go).
+# Anything else stops here instead of passing as an empty plan.
+jq -e 'type == "object" and (if has("plan") then (.plan | type) == "object" else has("plan_version") end)' \
+  <<<"$plan" >/dev/null 2>&1 \
+  || hint "unexpected reply from databricks bundle plan -o json (not a plan): $plan"
+plan_lines=$(jq -r '(.plan // {}) | to_entries[] | select((.value.action // "") as $a | $a != "skip" and $a != "")
+  | "  \(.value.action) \(.key | sub("^resources\\."; ""))"' <<<"$plan") \
+  || hint "could not read the plan from databricks bundle plan -o json: $plan"
+# When to ask before deploying: (a) the plan recreates or deletes something already deployed;
+# (b) it updates a job whose deployed schema_name or endpoint_prefix parameter (the plan's
+# remote_state, the job as the workspace has it: JobSettings, bundle/direct/dresources/job.go) is
+# not the setting's, which would move another copy's jobs to these settings, or that the plan
+# does not show (asked rather than guessed). Creates and same-settings updates go on.
+removals=$(jq -r '[(.plan // {}) | to_entries[] | select(.value.action == "recreate" or (.value.action == "delete"
+  and ((.value.gone // false) or (.value.state_only // false) | not))) | "\(.value.action) \(.key | sub("^resources\\."; ""))"]
+  | join(", ")' <<<"$plan")
+moves=$(jq -r --arg schema "$SCHEMA" --arg prefix "$ENDPOINT_PREFIX" '[(.plan // {}) | to_entries[]
+  | (.key | sub("^resources\\."; "")) as $name
+  | select(($name | startswith("jobs.")) and ((.value.action // "") as $a | ["update", "update_id", "resize"] | index($a)))
+  | ((.value.remote_state.parameters // []) | map({(.name): .default}) | add // {}) as $deployed
+  | if ($deployed | has("schema_name") | not) then "\($name): could not read its current schema"
+    elif $deployed.schema_name != $schema then "\($name): schema \($deployed.schema_name) -> \($schema)"
+    # SETUP takes endpoint_prefix (DAILY does not): its absence there is unreadable, not a match.
+    elif $name == "jobs.ecg12_afib_setup" and ($deployed | has("endpoint_prefix") | not)
+      then "\($name): could not read its current endpoint prefix"
+    elif ($deployed | has("endpoint_prefix")) and $deployed.endpoint_prefix != $prefix
+      then "\($name): endpoint prefix \($deployed.endpoint_prefix) -> \($prefix)"
+    else empty end] | join("; ")' <<<"$plan")
+echo "Plan (what step 4 will do; unchanged resources not listed):"
+echo "${plan_lines:-  nothing to create, change or delete}"
+if [[ -n "$removals" || -n "$moves" ]]; then
+  [[ -z "$removals" ]] || echo "The plan deletes or replaces something already deployed: $removals."
+  [[ -z "$moves" ]] || echo "The plan changes the settings of jobs already deployed ($moves). If they belong to another copy, that copy stops working."
+  echo "On a first setup, an earlier copy is still deployed: answer n and remove it first (docs/teardown.md)."
+  if [[ $ASSUME_YES -eq 1 ]]; then
+    echo "--yes given: going on."
+  elif [[ -t 0 ]]; then
+    answer=""
+    read -r -p "Continue? [y/N] " answer || true
+    [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]] || fail "stopped before deploying: nothing was changed."
+  else
+    fail "this deploy needs a yes (above), and there is no terminal to ask. Review the plan; to go on, rerun with --yes. Nothing was changed."
+  fi
+fi
 
 # ---------------------------------------------------------------------------------------------
 step "4/9 bundle deploy (jobs, dashboard, app; viewer permissions)"

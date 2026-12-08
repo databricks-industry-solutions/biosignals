@@ -64,8 +64,8 @@ the experiment through this copy's SETUP job, which step 3 removes.
 ./remove-run-history.sh "${VARS[@]}"
 ```
 
-It deletes the experiment only when every run in it came from this copy's SETUP job, then its
-folder if that is left empty, and prints its id and how to restore it (possible for a limited time):
+It deletes the experiment only when every run in it came from this copy's SETUP job, then the
+default folder `/Users/<you>/mlflow_experiments/biosignals` if that is left empty, and prints its id and how to restore it (possible for a limited time):
 `databricks experiments restore-experiment <id> -p <profile>`. A restored run history comes back in
 your home folder (`/Users/<you>/<name>`), not at its old path, so a later setup would start a new,
 empty one; the script also prints the command that moves it back

@@ -330,9 +330,16 @@ echo "serving endpoints: $ARR_ENDPOINT, $AFIB_ENDPOINT (workspace-wide names; th
 # or state_only touches only the deployment state, so it is no change in the workspace.
 plan=$(databricks bundle plan -o json "${BUNDLE[@]}") \
   || hint "databricks bundle plan failed (its message is above). If you deployed this folder to another workspace before, use a fresh clone or delete .databricks/bundle/full/ (move out a variable-overrides.json first if you keep one there)."
+# Only the plan JSON goes on: an object with a "plan" object, or with no "plan" at all (the CLI
+# leaves out an empty one, json:"plan,omitzero") but its plan_version (NewPlanDirect sets it,
+# bundle/deployplan/plan.go).
+# Anything else stops here instead of passing as an empty plan.
+jq -e 'type == "object" and (if has("plan") then (.plan | type) == "object" else has("plan_version") end)' \
+  <<<"$plan" >/dev/null 2>&1 \
+  || hint "unexpected reply from databricks bundle plan -o json (not a plan): $plan"
 plan_lines=$(jq -r '(.plan // {}) | to_entries[] | select((.value.action // "") as $a | $a != "skip" and $a != "")
   | "  \(.value.action) \(.key | sub("^resources\\."; ""))"' <<<"$plan") \
-  || hint "unexpected reply from databricks bundle plan -o json: $plan"
+  || hint "could not read the plan from databricks bundle plan -o json: $plan"
 not_creates=$(jq '[(.plan // {})[] | select((.action // "") as $a | ["create", "skip", ""] | index($a) | not)
   | select(.action != "delete" or ((.gone // false) or (.state_only // false) | not))] | length' <<<"$plan")
 echo "Plan (what step 4 will do; unchanged resources not listed):"

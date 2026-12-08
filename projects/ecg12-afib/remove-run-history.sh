@@ -20,9 +20,10 @@
 #     another id, or with none (started by hand), may be someone else's
 #   - no such experiment, or it has no runs: nothing to delete
 # Any other failure (for example no permission) stops the script with Databricks' message, with
-# nothing deleted. After the delete, the experiment's folder (only that one folder, e.g.
-# mlflow_experiments/biosignals) is removed too if it is then empty; a folder with anything else in
-# it stays (the delete is not recursive, so the workspace refuses a non-empty folder anyway).
+# nothing deleted. After the delete, the experiment's folder is removed too, but only when it is
+# exactly the folder the project's default creates, /Users/<you>/mlflow_experiments/biosignals, and
+# it is then empty; any other folder, or one with anything else in it, stays (the delete is not
+# recursive, so the workspace refuses a non-empty folder anyway).
 # A deleted experiment can be restored for a limited time; it then comes back in the home folder of
 # whoever deleted it (/Users/<you>/<name>, seen in a workspace test), not at its old path, so the
 # script also prints the command that moves it back.
@@ -120,8 +121,12 @@ others=$(jq -r --arg job "$job_id" \
   || keep "$experiment has runs that this copy's SETUP job ($job_id) did not make: $others. They may be someone else's, or from an earlier copy. $by_hand"
 
 folder=${experiment%/*}
+# The one folder this script may remove: the project default's, for the user running it.
+me=$(cli current-user me -o json | jq -r '.userName // empty')
+[[ -n "$me" ]] || fail "could not read your user name (databricks current-user me)."
+default_folder="/Users/$me/mlflow_experiments/biosignals"
 if [[ $DRY_RUN -eq 1 ]]; then
-  echo "Dry run: would delete this copy's run history: $experiment (experiment id $experiment_id, $count runs, all made by its SETUP job $job_id), then its folder $folder if that is then empty. Nothing was deleted."
+  echo "Dry run: would delete this copy's run history: $experiment (experiment id $experiment_id, $count runs, all made by its SETUP job $job_id), then the folder $default_folder if it holds it and is then empty. Nothing was deleted."
   exit 0
 fi
 
@@ -134,12 +139,18 @@ echo "It then comes back in your home folder (/Users/<you>/${experiment##*/}), n
 echo "later setup would start a new, empty run history. To move it back after restoring it:"
 echo "  databricks workspace mkdirs $(printf '%q' "$folder") -p $profile_arg && databricks experiments update-experiment $experiment_id --new-name $(printf '%q' "$experiment") -p $profile_arg"
 
-# 6. Its folder, only if it is now empty: one level, never a home folder or a top-level folder (such
-# as /Users/<you> or /Shared/<team>), and not recursive, so the workspace refuses a non-empty one.
-# The run history is already deleted, so a problem here only warns.
-if [[ "$folder" != /*/*/* ]]; then
+# 6. Its folder, only when it is exactly the project default's folder (compared after collapsing
+# repeated slashes, dropping a trailing one and the /Workspace prefix; a path with a . or ..
+# component never matches) and it is now empty. Not recursive, so the workspace refuses a
+# non-empty folder anyway. The run history is already deleted, so a problem here only warns.
+normal=$(printf '%s' "$folder" | tr -s '/')
+normal=${normal%/}
+[[ "$normal" != /Workspace/* ]] || normal=${normal#/Workspace}
+if [[ "/$normal/" == */./* || "/$normal/" == */../* || "$normal" != "$default_folder" ]]; then
+  echo "Left the folder $folder: only $default_folder, the project's default, is ever removed."
   exit 0
 fi
+folder=$default_folder
 if ! listing=$(databricks workspace list "$folder" -p "$PROFILE" -o json 2>"$err"); then
   echo "WARNING: left the folder $folder: could not list it. Databricks says: $(cat "$err")" >&2
   exit 0

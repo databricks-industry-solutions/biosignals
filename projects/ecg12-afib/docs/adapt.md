@@ -142,7 +142,7 @@ ID, and the app keeps its endpoint permissions.
 | Notebooks or `common/` code | `databricks bundle deploy`. The next job run uses the new code. |
 | App code (`full`) | `databricks bundle deploy -t full` (it rebuilds the app), then `databricks bundle run ecg12_afib_app` |
 | Training or model code | Redeploy, then run the SETUP job. `champion` moves only if both models pass the gate. |
-| Catalog, schema, endpoint prefix or app name | Tear the copy down first ([Teardown](teardown.md)), then change the names and set it up again. Changing them on a deployed copy does not make a second one: the next deploy changes its jobs and dashboard and (`full`) deletes its app and creates one with a new address. |
+| Catalog, schema, endpoint prefix or app name | Tear the copy down first ([Teardown](teardown.md)), then change the names and set it up again. Changing them on a deployed copy does not make a second one: the next deploy changes its jobs and dashboard. Changing `app_name` also replaces the app (`full`): the old one is deleted and a new one, with a new address, is created; changing only the schema or endpoint prefix does not. |
 | Anything the dashboard shows | Publish the dashboard again: **Publish** on the dashboard, or the last two commands of [Path 1](deploy.md#path-1-jobs-and-dashboard) |
 
 Re-running `deploy.sh` also works, but retrains both models. It shows its plan and, because a

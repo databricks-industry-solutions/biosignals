@@ -315,8 +315,8 @@ PLAN_HINT = ("If you deployed this folder to another workspace before, use a fre
 # (${workspace.current_user.userName}, ${bundle.target}, ${var.schema}) filled in; `bundle validate`
 # fails on a required variable with no value, and writes FAKE_VALIDATE_WARNING to stderr when set. `bundle plan`
 # fails when PLAN_FAILS=1, and with -o json answers the CLI's plan JSON for FAKE_PLAN (resource key ->
-# plan entry, e.g. {"jobs.ecg12_afib_setup": {"action": "update"}}; default: one unchanged job;
-# any other JSON value is the reply as it is); `apps get` /
+# plan entry, e.g. {"jobs.ecg12_afib_setup": {"action": "update"}}; default: one unchanged job), or
+# with the whole reply FAKE_PLAN_REPLY when that is set; `apps get` /
 # `serving-endpoints get` answer for any name; `bundle summary` names the deployed dashboard
 # FAKE_DASHBOARD_ID (none when it is empty) and fails when SUMMARY_FAILS=1, or, as the CLI's own
 # check does (bundle/config/mutator/initialize_urls.go in github.com/databricks/cli), when the
@@ -364,8 +364,8 @@ elif args[:2] == ["bundle", "plan"]:
     if os.environ.get("PLAN_FAILS") == "1":
         sys.exit("Error: lineage mismatch in state files")
     entries = json.loads(os.environ.get("FAKE_PLAN") or '{"jobs.ecg12_afib_setup": {"action": "skip"}}')
-    if not isinstance(entries, dict):            # a reply that is not a plan, as given
-        out(entries)
+    if "FAKE_PLAN_REPLY" in os.environ:         # the whole reply, as given
+        print(os.environ["FAKE_PLAN_REPLY"])
     elif "json" in args:
         out({"plan_version": 2, "plan": {f"resources.{key}": entry for key, entry in entries.items()}})
     else:
@@ -531,11 +531,25 @@ def test_deploy_script_asks_at_a_terminal_when_the_plan_changes_what_is_deployed
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
-def test_deploy_script_stops_on_a_plan_reply_it_cannot_read(tmp_path):
-    """A plan reply that is not the plan JSON stops step 3 with the reply, before deploying."""
-    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", env={"FAKE_PLAN": '"not a plan"'})
-    assert result.returncode == 1 and "unexpected reply from databricks bundle plan -o json" in result.stderr
+@pytest.mark.parametrize("reply", ['"not a plan"', "[]", "{}", '{"something": 1}', '{"plan": []}',
+                                   '{"plan": null, "plan_version": 2}', "not json"])
+def test_deploy_script_stops_on_a_plan_reply_it_cannot_read(tmp_path, reply):
+    """A reply that is not the plan JSON (not an object, no plan and no plan_version, a plan that is
+    not an object) stops step 3 with the reply, before deploying, instead of passing as empty."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh", env={"FAKE_PLAN_REPLY": reply})
+    assert result.returncode == 1, result.stdout
+    assert "unexpected reply from databricks bundle plan -o json (not a plan)" in result.stderr, result.stderr
     assert not [c for c in calls if c.startswith("bundle deploy")]
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="deploy.sh needs jq")
+def test_deploy_script_goes_on_with_an_empty_plan(tmp_path):
+    """The CLI leaves out an empty plan map ("plan" is omitzero) but keeps plan_version: that is a
+    plan with nothing to do, and the script goes on."""
+    result, calls = _run_deploy_script(tmp_path, "--catalog", "cat", "--warehouse-id", "wh",
+                                       env={"FAKE_PLAN_REPLY": '{"plan_version": 2, "cli_version": "1.24.0"}'})
+    assert result.returncode == 0, result.stderr
+    assert "nothing to create, change or delete" in result.stdout and [c for c in calls if c.startswith("bundle deploy")]
 
 
 # Printed by deploy.sh in step 1 when the profile's workspace_id is not the connected workspace's.
@@ -872,7 +886,7 @@ def test_remove_run_history_deletes_the_experiment_of_this_copys_setup_job(tmp_p
     assert calls[1] == "jobs get 123 -p my prof -o json"
     assert f"name = '{OWN_EXPERIMENT}'" in calls[2] and "--view-type ACTIVE_ONLY" in calls[2]
     assert '"experiment_ids":["exp-1"]' in calls[3] and '"run_view_type":"ALL"' in calls[3]
-    assert calls[4] == "experiments delete-experiment exp-1 -p my prof"
+    assert calls[4:6] == ["current-user me -o json -p my prof", "experiments delete-experiment exp-1 -p my prof"]
     assert f"Deleted this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 2 runs)." in result.stdout
     assert "databricks experiments restore-experiment exp-1 -p my\\ prof" in result.stdout
     # A restored experiment comes back in the home folder: the command that moves it back.
@@ -880,7 +894,7 @@ def test_remove_run_history_deletes_the_experiment_of_this_copys_setup_job(tmp_p
     assert (f"databricks workspace mkdirs {folder} -p my\\ prof && databricks experiments update-experiment exp-1 "
             f"--new-name {OWN_EXPERIMENT} -p my\\ prof") in result.stdout
     # Its folder, now empty, goes too: listed first, then deleted without --recursive.
-    assert calls[5:] == [f"workspace list {folder} -p my prof -o json", f"workspace delete {folder} -p my prof"]
+    assert calls[6:] == [f"workspace list {folder} -p my prof -o json", f"workspace delete {folder} -p my prof"]
     assert f"Removed the folder {folder}: it was empty." in result.stdout
 
 
@@ -904,14 +918,36 @@ def test_remove_run_history_only_warns_when_the_folder_cannot_be_checked_or_remo
     assert "WARNING: left the folder" in result.stderr and "PERMISSION_DENIED" in result.stderr
 
 
+DEFAULT_FOLDER = "/Users/someone@example.org/mlflow_experiments/biosignals"   # for the stand-in's user
+
+
 @pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
-@pytest.mark.parametrize("experiment", ["/Users/someone@example.org/own-history", "/Shared/team/own-history"])
-def test_remove_run_history_never_removes_a_home_or_top_level_folder(tmp_path, experiment):
-    """An experiment directly in a home folder or a top-level folder: that folder is never looked at."""
+@pytest.mark.parametrize("experiment, removed", [
+    (f"{DEFAULT_FOLDER}/biosignals-ecg12-afib-no_app-biosignals", True),
+    (f"/Workspace{DEFAULT_FOLDER}/biosignals-ecg12-afib-no_app-biosignals", True),     # the /Workspace alias
+    ("/Users//someone@example.org///mlflow_experiments/biosignals/x", True),          # repeated slashes
+    (f"{DEFAULT_FOLDER}//x", True),                                                    # a trailing slash
+    ("/Users/someone@example.org/own-history", False),                                 # home folder
+    ("/Workspace/Users/someone@example.org/own-history", False),
+    ("/Workspace/Shared/team/own-history", False),
+    ("/Shared/team/own-history", False),
+    ("/Users/someone@example.org/mlflow_experiments/own/x", False),                    # a custom path's folder
+    ("/Users/other@example.org/mlflow_experiments/biosignals/x", False),               # another user's default
+    (f"{DEFAULT_FOLDER}/../biosignals/x", False),                                      # a .. component
+    (f"{DEFAULT_FOLDER}/./x", False),                                                  # a . component
+])
+def test_remove_run_history_removes_only_the_default_folder(tmp_path, experiment, removed):
+    """After the delete, only the project default's folder of the user running the script is ever
+    listed and removed (non-recursively, as the canonical /Users/... path); any other folder stays
+    untouched, with a message."""
     result, calls = _run_remove_run_history(tmp_path, FAKE_EXPERIMENT=experiment)
     assert result.returncode == 0, result.stderr
     assert "Deleted this copy's run history" in result.stdout
-    assert not [c for c in calls if c.startswith("workspace")]
+    workspace = [c for c in calls if c.startswith("workspace")]
+    if removed:
+        assert workspace == [f"workspace list {DEFAULT_FOLDER} -p prof -o json", f"workspace delete {DEFAULT_FOLDER} -p prof"]
+    else:
+        assert workspace == [] and f"only {DEFAULT_FOLDER}, the project's default, is ever removed" in result.stdout
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")

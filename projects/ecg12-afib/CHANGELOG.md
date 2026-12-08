@@ -24,8 +24,8 @@ that deletes it in a full teardown. No change to how the notebooks or models wor
   which characters each name allows.
 - **`remove-run-history.sh`**: the [full teardown](docs/teardown.md#full-teardown) now deletes this
   copy's run history (its MLflow experiment), but only when every run in it came from this copy's
-  SETUP job; otherwise it keeps it and says why. Then it removes the experiment's folder if that is
-  left empty. It prints the command to restore the run history, which comes back in your home folder,
+  SETUP job; otherwise it keeps it and says why. Then it removes the project's default folder,
+  `mlflow_experiments/biosignals`, if that is left empty (no other folder). It prints the command to restore the run history, which comes back in your home folder,
   and the command that moves it back. `--dry-run` shows what it would delete or keep, and why,
   without deleting anything.
 

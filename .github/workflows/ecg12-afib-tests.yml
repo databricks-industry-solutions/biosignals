@@ -18,6 +18,7 @@ on:
       - "AGENTS.md"
       - ".agents/skills/**"
       - ".claude/skills/**"
+      - ".github/requirements-ci.in"
       - ".github/requirements-ci.txt"
       - ".github/workflows/ecg12-afib-tests.yml"
 

@@ -81,7 +81,7 @@ app comes only with the `full` target ([Layout](#layout)).
 |---|---|
 | `databricks.yml` | Bundle `biosignals-ecg12-afib`: variables, targets `no_app` (jobs + dashboard) and `full` (+ the app) |
 | `deploy.sh` | Full install from a laptop, target `full` ([What deploy.sh does](#what-deploysh-does)) |
-| `remove-run-history.sh` | Deletes one copy's MLflow experiment in a full teardown, only when every run in it came from that copy's SETUP job ([Teardown](teardown.md#full-teardown)) |
+| `remove-run-history.sh` | Previews by default; deletes only with `--delete`: one copy's MLflow experiment in a full teardown, only when every run in it came from that copy's SETUP job ([Teardown](teardown.md#full-teardown)) |
 | `resources/` | `ecg12_afib_setup.job.yml`, `ecg12_afib_daily.job.yml` (the jobs), `ecg12_afib.dashboard.yml` (the dashboard) |
 | `workflow/` | Notebooks `00_`–`08_` (below), which import `common` |
 | `common/` | Shared code, single source of truth. `config.py` holds the names, settings and validation thresholds; the other modules hold the signal generator, the training data and loop, evaluation and plots, the synthetic patient record, scoring, Delta writes and the schema-ownership check, the MLflow experiment, and the deployment-path check. Each module's docstring says what it holds |

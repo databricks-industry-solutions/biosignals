@@ -4,13 +4,14 @@
 # experiment's path from the SETUP job this copy deployed (its `mlflow_experiment` job parameter),
 # not from the local settings.
 #
-#   ./remove-run-history.sh -t <no_app|full> -p <profile> [--var name=value ...] [--dry-run]
+#   ./remove-run-history.sh -t <no_app|full> -p <profile> [--var name=value ...] [--delete]
 #
-# (--var: the same values as your other bundle commands; not needed with a settings file.
-# --dry-run: make the same checks and print what would be deleted or kept, and why; delete nothing.)
+# (--var: the same values as your other bundle commands; not needed with a settings file.)
+# Previews by default; deletes only with --delete. The preview makes every check below and prints
+# what it would delete or keep, and why, and, when it would delete, the exact command that does.
 #
-# It deletes the experiment only when it is sure the experiment belongs to this copy alone. Otherwise
-# it keeps it, says why, and ends without an error, so the teardown can go on:
+# With --delete, it deletes the experiment only when it is sure the experiment belongs to this copy
+# alone. Otherwise it keeps it, says why, and ends without an error, so the teardown can go on:
 #   - this copy's SETUP job is not deployed (any more): kept; prints how to delete it by hand
 #   - the path is the old shared name, .../biosignals-ecg12-afib (before each copy had its own
 #     experiment, every copy of a user logged there): kept, other copies may use it
@@ -32,19 +33,22 @@ cd "$(dirname "$0")"
 
 usage() {
   cat <<'USAGE'
-Usage: ./remove-run-history.sh -t TARGET -p PROFILE [--var name=value ...] [--dry-run]
+Usage: ./remove-run-history.sh -t TARGET -p PROFILE [--var name=value ...] [--delete]
+
+Previews by default; deletes only with --delete. The preview makes the same checks, prints what
+it would delete or keep, and why, and the command that deletes.
 
   -t, --target TARGET     the copy's bundle target: no_app or full
   -p, --profile PROFILE   Databricks CLI profile of its workspace (~/.databrickscfg)
   --var name=value        a bundle variable, as on your other bundle commands (repeatable; not
                           needed when the settings are in .databricks/bundle/TARGET/variable-overrides.json)
-  --dry-run               make the same checks and print what would be deleted or kept, and why;
-                          delete nothing
+  --delete                delete the run history (and its empty default folder) when the checks
+                          pass; without it, nothing is deleted
   -h, --help              show this help
 USAGE
 }
 
-TARGET="" PROFILE="" DRY_RUN=0
+TARGET="" PROFILE="" DELETE=0
 BUNDLE_VARS=()
 need_value() {
   [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "ERROR: $1 needs a value" >&2; usage >&2; exit 2; }
@@ -55,7 +59,7 @@ while [[ $# -gt 0 ]]; do
     -p|--profile) need_value "$@"; PROFILE="$2"; shift 2 ;;
     --var) need_value "$@"; BUNDLE_VARS+=(--var "$2"); shift 2 ;;
     --var=*) BUNDLE_VARS+=("$1"); shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
+    --delete) DELETE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
@@ -66,10 +70,10 @@ for cmd in databricks jq; do
 done
 
 fail() { echo "ERROR: $*" >&2; echo "Nothing was deleted." >&2; exit 1; }
-# A message, marked as a dry run when it is one.
-note() { if [[ $DRY_RUN -eq 1 ]]; then echo "Dry run: $*"; else echo "$*"; fi; }
+# A message, marked as a preview when nothing is being deleted (no --delete).
+note() { if [[ $DELETE -eq 1 ]]; then echo "$*"; else echo "Preview: $*"; fi; }
 keep() {
-  if [[ $DRY_RUN -eq 1 ]]; then echo "Dry run: would keep your run history: $*"; else echo "Kept your run history: $*"; fi
+  if [[ $DELETE -eq 1 ]]; then echo "Kept your run history: $*"; else echo "Preview: would keep your run history: $*"; fi
   exit 0
 }
 err=$(mktemp)
@@ -125,8 +129,11 @@ folder=${experiment%/*}
 me=$(cli current-user me -o json | jq -r '.userName // empty')
 [[ -n "$me" ]] || fail "could not read your user name (databricks current-user me)."
 default_folder="/Users/$me/mlflow_experiments/biosignals"
-if [[ $DRY_RUN -eq 1 ]]; then
-  echo "Dry run: would delete this copy's run history: $experiment (experiment id $experiment_id, $count runs, all made by its SETUP job $job_id), then the folder $default_folder if it holds it and is then empty. Nothing was deleted."
+if [[ $DELETE -eq 0 ]]; then
+  echo "Preview: would delete this copy's run history: $experiment (experiment id $experiment_id, $count runs, all made by its SETUP job $job_id), then the folder $default_folder if it holds it and is then empty. Nothing was deleted."
+  rerun="./remove-run-history.sh -t $(printf '%q' "$TARGET") -p $profile_arg"
+  for arg in ${BUNDLE_VARS[@]+"${BUNDLE_VARS[@]}"}; do rerun+=" $(printf '%q' "$arg")"; done
+  echo "To delete it, run: $rerun --delete"
   exit 0
 fi
 

@@ -852,13 +852,15 @@ def test_deploy_script_stops_on_a_flag_with_no_value(tmp_path, flags, flag):
 # names the target and schema) and the name every copy shared before.
 OWN_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib-no_app-biosignals"
 SHARED_EXPERIMENT = "/Users/someone@example.org/mlflow_experiments/biosignals/biosignals-ecg12-afib"
+PREVIEW = ("-t", "no_app", "-p", "prof")                 # the default: checks and reports, deletes nothing
+DELETE = (*PREVIEW, "--delete")
 
 
 def _run_remove_run_history(tmp_path, *flags, **fake):
     """remove-run-history.sh on a copy of itself with the CLI stand-in. `fake` sets the stand-in's
     FAKE_* / FAIL_ON environment (FAKE_EXPERIMENT defaults to OWN_EXPERIMENT, FAKE_EXPERIMENT_ID to
-    exp-1, FAKE_RUN_JOBS to two runs of job 123, the stand-in's SETUP job). Returns (result, CLI
-    calls)."""
+    exp-1, FAKE_RUN_JOBS to two runs of job 123, the stand-in's SETUP job). Without flags it runs with
+    PREVIEW, the script's default. Returns (result, CLI calls)."""
     root, bin_dir = tmp_path / "project", tmp_path / "bin"
     for path, text in ((bin_dir / "databricks", STUB_DATABRICKS),
                        (root / "remove-run-history.sh", (DEMO_ROOT / "remove-run-history.sh").read_text())):
@@ -870,17 +872,17 @@ def _run_remove_run_history(tmp_path, *flags, **fake):
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin:{Path(shutil.which('jq')).parent}:{Path(sys.executable).parent}",
            "HOME": str(tmp_path), "DATABRICKS_LOG": str(log), "FAKE_EXPERIMENT": OWN_EXPERIMENT,
            "FAKE_EXPERIMENT_ID": "exp-1", "FAKE_RUN_JOBS": '["123", "123"]', **fake}
-    result = subprocess.run(["bash", str(root / "remove-run-history.sh"), *(flags or ("-t", "no_app", "-p", "prof"))],
+    result = subprocess.run(["bash", str(root / "remove-run-history.sh"), *(flags or PREVIEW)],
                             capture_output=True, text=True, env=env, timeout=60, check=False)
     return result, log.read_text().splitlines()
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
 def test_remove_run_history_deletes_the_experiment_of_this_copys_setup_job(tmp_path):
-    """The normal case: the deployed SETUP job's experiment, every run made by that job, is deleted;
-    the script prints its id and the restore command. The path comes from the deployed job, and the
-    --var values reach `bundle summary`."""
-    result, calls = _run_remove_run_history(tmp_path, "-t", "no_app", "-p", "my prof", "--var", "catalog=cat")
+    """The normal case, with --delete: the deployed SETUP job's experiment, every run made by that job,
+    is deleted; the script prints its id and the restore command. The path comes from the deployed
+    job, and the --var values reach `bundle summary`."""
+    result, calls = _run_remove_run_history(tmp_path, "-t", "no_app", "-p", "my prof", "--var", "catalog=cat", "--delete")
     assert result.returncode == 0, result.stderr
     assert calls[0] == "bundle summary -t no_app --var catalog=cat -o json -p my prof"
     assert calls[1] == "jobs get 123 -p my prof -o json"
@@ -901,7 +903,7 @@ def test_remove_run_history_deletes_the_experiment_of_this_copys_setup_job(tmp_p
 @pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
 def test_remove_run_history_leaves_a_folder_that_holds_anything_else(tmp_path):
     """The experiment's folder stays when anything else is in it; nothing above it is looked at."""
-    result, calls = _run_remove_run_history(tmp_path, FAKE_FOLDER_ITEMS="2")
+    result, calls = _run_remove_run_history(tmp_path, *DELETE, FAKE_FOLDER_ITEMS="2")
     assert result.returncode == 0, result.stderr
     assert "it still holds 2 other item(s)" in result.stdout
     assert not [c for c in calls if c.startswith("workspace delete")]
@@ -912,7 +914,7 @@ def test_remove_run_history_leaves_a_folder_that_holds_anything_else(tmp_path):
 @pytest.mark.parametrize("fail_on", ["workspace list", "workspace delete"])
 def test_remove_run_history_only_warns_when_the_folder_cannot_be_checked_or_removed(tmp_path, fail_on):
     """The run history is already deleted, so a failure with its folder only warns and keeps the folder."""
-    result, _calls = _run_remove_run_history(tmp_path, FAIL_ON=fail_on)
+    result, _calls = _run_remove_run_history(tmp_path, *DELETE, FAIL_ON=fail_on)
     assert result.returncode == 0, result.stderr
     assert "Deleted this copy's run history" in result.stdout
     assert "WARNING: left the folder" in result.stderr and "PERMISSION_DENIED" in result.stderr
@@ -940,7 +942,7 @@ def test_remove_run_history_removes_only_the_default_folder(tmp_path, experiment
     """After the delete, only the project default's folder of the user running the script is ever
     listed and removed (non-recursively, as the canonical /Users/... path); any other folder stays
     untouched, with a message."""
-    result, calls = _run_remove_run_history(tmp_path, FAKE_EXPERIMENT=experiment)
+    result, calls = _run_remove_run_history(tmp_path, *DELETE, FAKE_EXPERIMENT=experiment)
     assert result.returncode == 0, result.stderr
     assert "Deleted this copy's run history" in result.stdout
     workspace = [c for c in calls if c.startswith("workspace")]
@@ -951,19 +953,19 @@ def test_remove_run_history_removes_only_the_default_folder(tmp_path, experiment
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
-@pytest.mark.parametrize("fake, message", [
-    ({}, (f"Dry run: would delete this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 2 runs, "
-          "all made by its SETUP job 123)")),
-    ({"FAKE_EXPERIMENT": SHARED_EXPERIMENT}, "Dry run: would keep your run history: other copies may use it"),
-    ({"FAKE_RUN_JOBS": '["123", "456"]'}, "Dry run: would keep your run history: "),
-    ({"FAKE_EXPERIMENT_ID": ""}, "Dry run: No run history to remove"),
+@pytest.mark.parametrize("flags, rerun", [
+    (PREVIEW, "./remove-run-history.sh -t no_app -p prof --delete"),
+    (("-t", "no_app", "-p", "my prof", "--var", "catalog=my cat", "--var=schema=s"),
+     "./remove-run-history.sh -t no_app -p my\\ prof --var catalog=my\\ cat --var=schema=s --delete"),
 ])
-def test_remove_run_history_dry_run_reports_and_deletes_nothing(tmp_path, fake, message):
-    """--dry-run makes the same checks and says what it would delete or keep, and why, with no delete
-    of any kind."""
-    result, calls = _run_remove_run_history(tmp_path, "-t", "no_app", "-p", "prof", "--dry-run", **fake)
+def test_remove_run_history_by_default_reports_and_deletes_nothing(tmp_path, flags, rerun):
+    """Without --delete the script makes the same checks, says what it would delete, and prints the
+    exact command (the same flags, shell-quoted, plus --delete) that deletes; no delete of any kind."""
+    result, calls = _run_remove_run_history(tmp_path, *flags)
     assert result.returncode == 0, result.stderr
-    assert message in result.stdout, result.stdout
+    assert (f"Preview: would delete this copy's run history: {OWN_EXPERIMENT} (experiment id exp-1, 2 runs, "
+            "all made by its SETUP job 123)") in result.stdout, result.stdout
+    assert "Nothing was deleted." in result.stdout and f"To delete it, run: {rerun}" in result.stdout
     assert not [c for c in calls if "delete" in c or c.startswith("workspace")]
 
 
@@ -979,36 +981,55 @@ def test_remove_run_history_dry_run_reports_and_deletes_nothing(tmp_path, fake, 
     ({"FAKE_EXPERIMENT_ID": ""}, f"No run history to remove: {OWN_EXPERIMENT} does not exist (or was already deleted)."),
     ({"FAKE_RUN_JOBS": "[]"}, f"No run history to remove: {OWN_EXPERIMENT} has no runs. Left as it is."),
 ])
-def test_remove_run_history_keeps_what_may_not_be_this_copys(tmp_path, fake, message):
+@pytest.mark.parametrize("delete", [True, False])
+def test_remove_run_history_keeps_what_may_not_be_this_copys(tmp_path, fake, message, delete):
     """When it is not sure the experiment is this copy's alone (the old shared name, a run of another
     job or of none, no deployed SETUP job), or there is nothing to delete, the script deletes nothing,
-    says why and ends without an error, so the teardown goes on. Where it cannot check, it says how to
-    delete by hand."""
-    result, calls = _run_remove_run_history(tmp_path, **fake)
+    says why and ends without an error, so the teardown goes on, with --delete or without it (then
+    marked as a preview). Where it cannot check, it says how to delete by hand."""
+    result, calls = _run_remove_run_history(tmp_path, *(DELETE if delete else PREVIEW), **fake)
     assert result.returncode == 0, result.stderr
+    if not delete:
+        message = message.replace("Kept your", "Preview: would keep your").replace("No run", "Preview: No run")
+        assert result.stdout.startswith("Preview: "), result.stdout
     assert message in result.stdout, result.stdout
-    assert not [c for c in calls if c.startswith("experiments delete-experiment")]
+    assert not [c for c in calls if "delete" in c or c.startswith("workspace")]
     if message.startswith("Kept"):
         assert "To delete it by hand: open Experiments in the workspace" in result.stdout
+    assert "To delete it, run:" not in result.stdout
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="remove-run-history.sh needs jq")
-@pytest.mark.parametrize("fail_on", ["bundle summary", "jobs get", "experiments search-experiments",
-                                     "experiments search-runs", "experiments delete-experiment"])
-def test_remove_run_history_stops_with_databricks_message_on_an_error(tmp_path, fail_on):
+@pytest.mark.parametrize("flags, fail_on", [
+    *((flags, fail_on) for flags in (DELETE, PREVIEW)
+      for fail_on in ("bundle summary", "jobs get", "experiments search-experiments", "experiments search-runs",
+                      "current-user me")),
+    (DELETE, "experiments delete-experiment"),
+])
+def test_remove_run_history_stops_with_databricks_message_on_an_error(tmp_path, flags, fail_on):
     """Any other failure (here PERMISSION_DENIED) stops the script with Databricks' message, and no
-    later call is made."""
-    result, calls = _run_remove_run_history(tmp_path, FAIL_ON=fail_on)
+    later call is made, with --delete or without it."""
+    result, calls = _run_remove_run_history(tmp_path, *flags, FAIL_ON=fail_on)
     assert result.returncode == 1, result.stdout
     assert "PERMISSION_DENIED" in result.stderr and "Nothing was deleted." in result.stderr, result.stderr
     assert calls[-1].startswith(fail_on) and "Deleted" not in result.stdout
 
 
-@pytest.mark.parametrize("flags", [("-p", "prof"), ("-t", "no_app"), ("-t", "no_app", "-p"), ("-t", "no_app", "-p", "prof", "--bad")])
+@pytest.mark.parametrize("flags", [("-p", "prof"), ("-t", "no_app"), ("-t", "no_app", "-p"), ("-t", "no_app", "-p", "prof", "--bad"),
+                                   ("-p", "prof", "--delete"), (*PREVIEW, "--dry-run")])
 def test_remove_run_history_needs_its_target_and_profile(tmp_path, flags):
-    """Without -t and -p (or with an unknown argument) the script stops before any CLI call."""
+    """Without -t and -p (or with an unknown argument, such as the removed --dry-run) the script stops
+    before any CLI call."""
     result, calls = _run_remove_run_history(tmp_path, *flags)
     assert result.returncode == 2 and "ERROR:" in result.stderr and calls == []
+
+
+def test_remove_run_history_help_says_it_deletes_only_with_delete(tmp_path):
+    """-h prints the usage, which says it previews by default and deletes only with --delete, and
+    calls nothing."""
+    result, calls = _run_remove_run_history(tmp_path, "-h")
+    assert result.returncode == 0 and calls == []
+    assert "[--delete]" in result.stdout and "Previews by default; deletes only with --delete." in result.stdout
 
 
 def test_remove_after_tags_the_jobs_with_no_date_committed():

@@ -35,8 +35,8 @@ task, then follow it. Don't copy commands from memory.
    earlier copy is still there. `deploy.sh` shows its own plan and, when it changes, recreates or
    deletes anything, asks `Continue? [y/N]` (without a terminal, as for an agent, it stops). Pass
    `--yes` only after the user has seen that plan and approved it; never on your own. Ask before
-   `bundle deploy`, `deploy.sh`, `bundle run`, `bundle destroy`, `remove-run-history.sh` (show its
-   `--dry-run` result first) or any delete: they create, change or remove billable resources, and
+   `bundle deploy`, `deploy.sh`, `bundle run`, `bundle destroy`, `remove-run-history.sh --delete` (it previews
+   by default; show that preview first) or any delete: they create, change or remove billable resources, and
    SETUP trains on serverless GPU.
 5. **Deploy each deployment from one place:** the local clone with the CLI, or a workspace Git folder
    with the bundle editor (Path 1 only), never both. The last deploy wins.

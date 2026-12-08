@@ -57,22 +57,29 @@ else echo "STOP: $UC belongs to '${OWNER:-no deployment}', not to this deploymen
 On `STOP`, delete nothing in that schema (steps 4 and 5). Steps 2, 3 and 6 are still safe: they
 remove only this copy's own things.
 
-**2. Delete this copy's run history** (its MLflow experiment). Do it before step 3: the script finds
-the experiment through this copy's SETUP job, which step 3 removes.
+**2. Optional: delete this copy's run history (preview first).** The run history is this copy's
+MLflow experiment. Do it before step 3: the script finds it through this copy's SETUP job, which
+step 3 removes.
 
 ```bash
 ./remove-run-history.sh "${VARS[@]}"
 ```
 
-It deletes the experiment only when every run in it came from this copy's SETUP job, then the
-default folder `/Users/<you>/mlflow_experiments/biosignals` if that is left empty, and prints its id and how to restore it (possible for a limited time):
-`databricks experiments restore-experiment <id> -p <profile>`. A restored run history comes back in
-your home folder (`/Users/<you>/<name>`), not at its old path, so a later setup would start a new,
-empty one; the script also prints the command that moves it back
-(`databricks experiments update-experiment <id> --new-name <old path>`, after
-`databricks workspace mkdirs <old folder>`). Otherwise it keeps the experiment and says why, for
-example `Kept your run history: other copies may use it` for the old shared name. If it ends with
-`ERROR`, stop and fix that first. To see what it would do first, add `--dry-run`: it deletes nothing.
+**This only previews: it deletes nothing.** It prints what it would delete or keep, and why.
+To delete, run the same command with `--delete` added:
+
+```bash
+./remove-run-history.sh "${VARS[@]}" --delete
+```
+
+- It deletes the run history only when every run in it came from this copy's SETUP job. Otherwise
+  it keeps it and says why, for example `Kept your run history: other copies may use it`.
+- It then removes the default folder `/Users/<you>/mlflow_experiments/biosignals`, only if that
+  folder is left empty.
+- It prints the command to restore the run history (possible for a limited time):
+  `databricks experiments restore-experiment <id> -p <profile>`. A restored run history comes back
+  in your home folder, so the script also prints the command that moves it back to its old path.
+- If it ends with `ERROR`, stop and fix that first.
 
 **3. Remove what the bundle created** (the jobs, the dashboard and (`full`) the app). It asks you to
 confirm; in a script, add `--auto-approve`:

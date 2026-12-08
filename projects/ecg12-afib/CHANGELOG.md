@@ -24,7 +24,10 @@ that deletes it in a full teardown. No change to how the notebooks or models wor
   which characters each name allows.
 - **`remove-run-history.sh`**: the [full teardown](docs/teardown.md#full-teardown) now deletes this
   copy's run history (its MLflow experiment), but only when every run in it came from this copy's
-  SETUP job; otherwise it keeps it and says why. It prints the command to restore it.
+  SETUP job; otherwise it keeps it and says why. Then it removes the experiment's folder if that is
+  left empty. It prints the command to restore the run history, which comes back in your home folder,
+  and the command that moves it back. `--dry-run` shows what it would delete or keep, and why,
+  without deleting anything.
 
 ### Changed
 - **Shorter, plainer docs**: each fact sits on one page, linked from the others; acronyms are spelled
@@ -52,7 +55,18 @@ that deletes it in a full teardown. No change to how the notebooks or models wor
 - **First `bundle plan`**: the docs say it should list only things to create, and to stop if it
   lists anything to change, recreate or delete.
 - **Teardown** ends by removing this copy's bundle folder, and runs no `bundle` command after
-  `bundle destroy`.
+  `bundle destroy`; it stops if it cannot check that the folder is gone.
+- **`deploy.sh` asks before it changes what is deployed**: when its plan changes, recreates or
+  deletes anything, it asks `Continue? [y/N]`, and stops when there is no terminal to ask. `--yes`
+  goes on, for a redeploy whose plan you have reviewed. A plan that only creates goes on as before.
+- **Quickstart and Deploy, Path 1**: the preview (`validate`, `plan`) is its own step, before the
+  deploy.
+- **Changing names**: [Adapt](docs/adapt.md) now says to tear the copy down first; the recipe for
+  moving a copy to a new schema is gone.
+- **[Teardown](docs/teardown.md)**: names the default schema, `biosignals`, and gives a read-only
+  command that lists what the schema holds before you drop it whole.
+- **Tests in CI**: pull requests that change this project, `AGENTS.md` or the agent skill run the
+  local test suite (no workspace needed).
 - **`app_name`**: [Configuration](docs/configuration.md) says changing it on a deployed `full` target
   deletes the old app and creates a new one, with a new address.
 

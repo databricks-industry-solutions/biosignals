@@ -115,7 +115,9 @@ experiment per copy**, the `mlflow_experiment` variable. Its default,
 (for example `.../biosignals-ecg12-afib-no_app-biosignals`), needs no edit in any workspace. SETUP
 creates it if missing; `bundle destroy` leaves it, with its run history; a
 [full teardown](teardown.md#full-teardown) deletes it. A copy deployed before this default
-existed keeps logging to the old shared `.../biosignals-ecg12-afib` until it is deployed again.
+existed keeps logging to the old shared `.../biosignals-ecg12-afib`. Deploying it again starts a new,
+empty run history at the new name, and the old history stays where it is, untouched. A
+`mlflow_experiment` you set yourself stays as you set it.
 
 To share one experiment with your team, point the variable elsewhere: `--var mlflow_experiment=/Shared/<folder>/<name>`, `deploy.sh --mlflow-experiment <path>`,
 or `"mlflow_experiment"` in `variable-overrides.json`. The path must be inside a folder, which SETUP

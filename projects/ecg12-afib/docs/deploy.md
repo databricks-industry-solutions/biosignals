@@ -36,11 +36,23 @@ The `export` line sets your values for every later `bundle` command in that term
 `BUNDLE_VAR_schema=<schema>` for a schema other than `biosignals`). Or use a
 [variables file](configuration.md#variables-in-a-file-instead-of-command-line-flags).
 
+First check and preview:
+
 ```bash
 cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 export BUNDLE_VAR_catalog=<catalog> BUNDLE_VAR_warehouse_id=<id>
 databricks bundle validate --strict -p <profile>
 databricks bundle plan -p <profile>
+```
+
+These change none of your resources (they only add an empty bundle folder in your workspace).
+`plan` shows what `deploy` will add, change or delete. On a first setup it lists only things to
+create (`0 to change, 0 to delete`). If it lists anything to change, recreate or delete, stop: an
+earlier copy is still there. Remove it first ([Teardown](teardown.md)).
+
+Then deploy, run, and publish the dashboard again:
+
+```bash
 databricks bundle deploy -p <profile>
 databricks bundle run ecg12_afib_setup -p <profile>
 databricks bundle run ecg12_afib_daily -p <profile>
@@ -48,10 +60,6 @@ databricks bundle summary -p <profile> -o json | jq -r '.resources.dashboards.ec
 databricks lakeview publish <dashboard-id> --json '{"embed_credentials": true, "warehouse_id": "<id>"}' -p <profile>
 ```
 
-- `validate` and `plan` change none of your resources (they only add an empty bundle folder in your
-  workspace). `plan` shows what `deploy` will add, change or delete. On a first setup it lists only
-  things to create (`0 to change, 0 to delete`). If it lists anything to change, recreate or delete,
-  stop: an earlier copy is still there. Remove it first ([Teardown](teardown.md)).
 - The last two commands publish the dashboard again after DAILY, with the profile you deployed
   with, so its Ask Genie works. Keep `embed_credentials` in the JSON (JavaScript Object Notation)
   body, `false` if you set it to `false` ([Dashboard](dashboard.md), Ask Genie).
@@ -78,9 +86,12 @@ cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 ./deploy.sh -p <profile> --catalog <catalog> --warehouse-id <id> [--run-daily]
 ```
 
-It builds the app, deploys everything, runs SETUP, and stops at the first step that fails
-([What deploy.sh does](architecture.md#what-deploysh-does)). To review its plan before it deploys,
-run these yourself first:
+It builds the app, shows its plan, deploys everything, runs SETUP, and stops at the first step
+that fails ([What deploy.sh does](architecture.md#what-deploysh-does)). If the plan would change,
+recreate or delete anything already deployed, it stops and asks `Continue? [y/N]`; without a
+terminal to ask, it stops. On a first setup that means an earlier copy is still there: answer `n`
+and remove it first ([Teardown](teardown.md)). To review the plan before running the script, run
+these yourself first:
 
 ```bash
 cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
@@ -97,7 +108,8 @@ databricks bundle plan -t full -p <profile>
 - **Embedding allowlist:** needs a workspace admin; `--skip-embed-allowlist` skips it and prints the
   domain for an admin to add (Settings > Security > Embed dashboards;
   [Manage dashboard and Genie Agent embedding](https://docs.databricks.com/aws/en/ai-bi/admin/embed)).
-- **Re-running is safe:** every step updates in place.
+- **Re-running is safe:** every step updates in place. A redeploy changes what is deployed, so the
+  script asks first: read the plan, then answer `y`, or add `--yes` once you have reviewed it.
 
 **Without `deploy.sh`:** after the five commands above, the same steps by hand:
 
@@ -150,6 +162,4 @@ the [billable usage system table](https://docs.databricks.com/aws/en/admin/syste
 
 ## Teardown
 
-[Teardown](teardown.md) removes a deployment: `bundle destroy`, then, after checking the schema is
-this deployment's, its endpoints, models and tables. To keep those:
-[Start fresh without a full teardown](teardown.md#start-fresh-without-a-full-teardown).
+How to remove the demo, or start fresh: [Teardown](teardown.md).

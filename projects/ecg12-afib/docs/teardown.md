@@ -37,11 +37,12 @@ WHERE table_name = 'ecg12_afib_deployment'
 ```
 
 **1. Check the schema's owner** (reads only; needs `CAN_USE` on the warehouse and `SELECT` on the
-table). It prints `OK` or `STOP`:
+table). It prints `OK` or `STOP`. `biosignals` is the default schema: write yours instead if you
+changed it.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
-P=<profile>; T=<no_app|full>; CATALOG=<catalog>; SCHEMA=<schema>; WH=<warehouse-id>
+P=<profile>; T=<no_app|full>; CATALOG=<catalog>; SCHEMA=biosignals; WH=<warehouse-id>
 VARS=(-t "$T" -p "$P" --var "catalog=$CATALOG" --var "schema=$SCHEMA" --var "warehouse_id=$WH")
 UC="$CATALOG.$SCHEMA"
 ROOT=$(databricks bundle validate "${VARS[@]}" -o json | jq -r .workspace.root_path)
@@ -63,11 +64,15 @@ the experiment through this copy's SETUP job, which step 3 removes.
 ./remove-run-history.sh "${VARS[@]}"
 ```
 
-It deletes the experiment only when every run in it came from this copy's SETUP job, and prints its
-id and how to restore it (possible for a limited time):
-`databricks experiments restore-experiment <id> -p <profile>`. Otherwise it keeps the experiment and
-says why, for example `Kept your run history: other copies may use it` for the old shared name. If
-it ends with `ERROR`, stop and fix that first.
+It deletes the experiment only when every run in it came from this copy's SETUP job, then its
+folder if that is left empty, and prints its id and how to restore it (possible for a limited time):
+`databricks experiments restore-experiment <id> -p <profile>`. A restored run history comes back in
+your home folder (`/Users/<you>/<name>`), not at its old path, so a later setup would start a new,
+empty one; the script also prints the command that moves it back
+(`databricks experiments update-experiment <id> --new-name <old path>`, after
+`databricks workspace mkdirs <old folder>`). Otherwise it keeps the experiment and says why, for
+example `Kept your run history: other copies may use it` for the old shared name. If it ends with
+`ERROR`, stop and fix that first. To see what it would do first, add `--dry-run`: it deletes nothing.
 
 **3. Remove what the bundle created** (the jobs, the dashboard and (`full`) the app). It asks you to
 confirm; in a script, add `--auto-approve`:
@@ -107,7 +112,15 @@ done
 `bio_ecg12_*_payload`, then `ecg12_afib_deployment` last.
 
 - If the schema holds nothing else, drop it whole instead: `databricks schemas delete "$UC" --force -p "$P"`
-  (a SQL `DROP SCHEMA ... CASCADE` does not work on every warehouse type).
+  (a SQL `DROP SCHEMA ... CASCADE` does not work on every warehouse type). To check what it holds
+  (reads only; after step 4 no models should be left):
+
+  ```bash
+  for kind in tables volumes functions; do echo "$kind:"; databricks "$kind" list "$CATALOG" "$SCHEMA" -p "$P" -o json \
+    | jq -r '(if type == "array" then . else (.tables // .volumes // .functions // []) end)[]?.name'; done
+  echo "models:"; databricks registered-models list --catalog-name "$CATALOG" --schema-name "$SCHEMA" -p "$P" -o json \
+    | jq -r '(if type == "array" then . else (.registered_models // []) end)[]?.name'
+  ```
 - Finally, a workspace admin removes the app's address under Settings > Security > Embed dashboards
   ([Manage dashboard and Genie Agent embedding](https://docs.databricks.com/aws/en/ai-bi/admin/embed)).
   Skip this if you'll deploy an app with the same name again: its address stays the same.
@@ -116,7 +129,9 @@ done
 validate` and `bundle plan` make it again (empty), so run no other `bundle` command after this:
 
 ```bash
-if databricks workspace get-status "$ROOT" -p "$P" >/dev/null 2>&1; then
+if reply=$(databricks workspace get-status "$ROOT" -p "$P" 2>&1); then
   databricks workspace delete "$ROOT" --recursive -p "$P" && echo "Removed $ROOT"
-else echo "Nothing to remove: $ROOT is already gone"; fi
+elif [[ "$reply" == *RESOURCE_DOES_NOT_EXIST* || "$reply" == *"doesn't exist"* || "$reply" == *"does not exist"* ]]; then
+  echo "Nothing to remove: $ROOT is already gone"
+else echo "$reply"; echo "STOP: could not check $ROOT (message above): fix that, then run this step again"; fi
 ```

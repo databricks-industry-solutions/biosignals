@@ -30,11 +30,14 @@ task, then follow it. Don't copy commands from memory.
    the `full` target reads only its own settings file, `.databricks/bundle/full/variable-overrides.json`
    (or the values as `--var` / `BUNDLE_VAR_<name>`), so make that file first; run
    `app/build_from_lockfiles.sh` (the `full` target needs the built `app/.build`), then the same two
-   commands with `-t full`. Show the result and get the user's approval: `deploy.sh` does not stop
-   after its own plan. On a first setup the plan must list only things to create; if it lists
-   anything to change, recreate or delete, stop: an earlier copy is still there. Ask before
-   `bundle deploy`, `deploy.sh`, `bundle run`, `bundle destroy`, `remove-run-history.sh` or any
-   delete: they create, change or remove billable resources, and SETUP trains on serverless GPU.
+   commands with `-t full`. Show the result and get the user's approval. On a first setup the plan
+   must list only things to create; if it lists anything to change, recreate or delete, stop: an
+   earlier copy is still there. `deploy.sh` shows its own plan and, when it changes, recreates or
+   deletes anything, asks `Continue? [y/N]` (without a terminal, as for an agent, it stops). Pass
+   `--yes` only after the user has seen that plan and approved it; never on your own. Ask before
+   `bundle deploy`, `deploy.sh`, `bundle run`, `bundle destroy`, `remove-run-history.sh` (show its
+   `--dry-run` result first) or any delete: they create, change or remove billable resources, and
+   SETUP trains on serverless GPU.
 5. **Deploy each deployment from one place:** the local clone with the CLI, or a workspace Git folder
    with the bundle editor (Path 1 only), never both. The last deploy wins.
 6. **One copy of the demo per person at a time.** To change its names or target, tear it down first

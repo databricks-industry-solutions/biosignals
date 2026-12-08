@@ -20,8 +20,11 @@
 #      value), then the resolved values are read and checked (catalog and schema: letters, digits
 #      and underscores; the warehouse id, the endpoint prefix, the MLflow experiment,
 #      embed_credentials, remove_after), with the same check the flags get before step 1,
-#      then databricks bundle plan -t full (prints what the deploy will add, change or delete; stops
-#      with a hint when the folder's deployment state belongs to another workspace)
+#      then databricks bundle plan -t full (prints what the deploy will create, change or delete;
+#      stops with a hint when the folder's deployment state belongs to another workspace). A plan
+#      that only creates goes on. A plan that changes, recreates or deletes anything already
+#      deployed asks "Continue? [y/N]" (--yes answers yes, for a redeploy you have reviewed), and
+#      without a terminal to ask (CI, an agent) it stops
 #   4. databricks bundle deploy -t full (creates the jobs, the dashboard and the app; grants the
 #      viewer group CAN_READ on the dashboard and CAN_USE on the app, from databricks.yml)
 #   5. run the SETUP job and wait for it: training data, both models, the validation gate, the two
@@ -45,7 +48,8 @@
 #      other (the later one wins). --skip-embed-allowlist makes no settings call at all and prints
 #      what an admin must add.
 #
-# Re-running is safe: every step updates in place (SETUP retrains and re-gates the models).
+# Re-running is safe: every step updates in place (SETUP retrains and re-gates the models); step 3
+# asks before it changes what is deployed (or give --yes once you have reviewed the plan).
 # Remove it as docs/teardown.md describes: check the schema's owner first, remove the run history
 # (remove-run-history.sh) before `databricks bundle destroy -t full ...`, which removes only the
 # jobs, the dashboard and the app.
@@ -84,12 +88,16 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
                               so its Ask Genie sees the tables SETUP and DAILY created
   --skip-embed-allowlist      do not change the dashboard-embedding allowlist (not a workspace
                               admin); the script prints the domain an admin must add
+  --yes                       go on without asking when the plan (step 3) changes, recreates or
+                              deletes something already deployed: for a redeploy whose plan you
+                              have reviewed. Without it the script asks "Continue? [y/N]", and
+                              stops when there is no terminal to ask
   -h, --help                  show this help
 USAGE
 }
 
 PROFILE="" CATALOG="" WAREHOUSE_ID="" SCHEMA="" ENDPOINT_PREFIX="" MLFLOW_EXPERIMENT="" APP_NAME="" VIEWER_GROUP=""
-EMBED_CREDENTIALS="" REMOVE_AFTER="" RUN_DAILY=0 SKIP_ALLOWLIST=0
+EMBED_CREDENTIALS="" REMOVE_AFTER="" RUN_DAILY=0 SKIP_ALLOWLIST=0 ASSUME_YES=0
 # A flag that takes a value takes the next argument, which must be there, not empty and not another
 # flag: otherwise the script stops here, instead of taking the next flag as the value.
 need_value() {
@@ -109,6 +117,7 @@ while [[ $# -gt 0 ]]; do
     --remove-after) need_value "$@"; REMOVE_AFTER="$2"; shift 2 ;;
     --run-daily) RUN_DAILY=1; shift ;;
     --skip-embed-allowlist) SKIP_ALLOWLIST=1; shift ;;
+    --yes) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
@@ -315,8 +324,32 @@ echo "serving endpoints: $ARR_ENDPOINT, $AFIB_ENDPOINT (workspace-wide names; th
 # The plan shows what step 4 will change, before it changes anything. A folder deployed to another
 # workspace before keeps that workspace's deployment state in .databricks/bundle/full/, and plan can
 # stop on it (for example "lineage mismatch in state files").
-databricks bundle plan "${BUNDLE[@]}" \
+# Read as JSON (`-o json`: {"plan": {"resources.<type>.<key>": {"action": ...}}}), with the CLI's own
+# action names and counting (bundle/deployplan in github.com/databricks/cli): create; skip (no
+# change); update, update_id and resize change; recreate deletes and creates; a delete marked gone
+# or state_only touches only the deployment state, so it is no change in the workspace.
+plan=$(databricks bundle plan -o json "${BUNDLE[@]}") \
   || hint "databricks bundle plan failed (its message is above). If you deployed this folder to another workspace before, use a fresh clone or delete .databricks/bundle/full/ (move out a variable-overrides.json first if you keep one there)."
+plan_lines=$(jq -r '(.plan // {}) | to_entries[] | select((.value.action // "") as $a | $a != "skip" and $a != "")
+  | "  \(.value.action) \(.key | sub("^resources\\."; ""))"' <<<"$plan") \
+  || hint "unexpected reply from databricks bundle plan -o json: $plan"
+not_creates=$(jq '[(.plan // {})[] | select((.action // "") as $a | ["create", "skip", ""] | index($a) | not)
+  | select(.action != "delete" or ((.gone // false) or (.state_only // false) | not))] | length' <<<"$plan")
+echo "Plan (what step 4 will do; unchanged resources not listed):"
+echo "${plan_lines:-  nothing to create, change or delete}"
+if [[ "$not_creates" -gt 0 ]]; then
+  echo "The plan changes, recreates or deletes $not_creates resource(s) already deployed from this folder (above)."
+  echo "On a first setup this means an earlier copy is still deployed: stop, and remove it first (docs/teardown.md)."
+  if [[ $ASSUME_YES -eq 1 ]]; then
+    echo "--yes given: going on."
+  elif [[ -t 0 ]]; then
+    answer=""
+    read -r -p "Continue? [y/N] " answer || true
+    [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]] || fail "stopped before deploying: nothing was changed."
+  else
+    fail "the plan changes, recreates or deletes resources already deployed, and there is no terminal to ask. Review the plan above; to redeploy on purpose, rerun with --yes. Nothing was changed."
+  fi
+fi
 
 # ---------------------------------------------------------------------------------------------
 step "4/9 bundle deploy (jobs, dashboard, app; viewer permissions)"

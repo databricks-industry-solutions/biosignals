@@ -212,8 +212,11 @@ unless `--skip-embed-allowlist`, access to the embedding setting step 9 changes.
 
 #### 3. Validate and plan
 
-Runs `databricks bundle validate --strict -t full` and `databricks bundle plan -t full`, then
-checks every resolved value, wherever it was set.
+Runs `databricks bundle validate --strict -t full`, checks every resolved value, wherever it was
+set, then runs `databricks bundle plan -t full` and prints what the deploy will do. A plan that only
+creates goes on. One that changes, recreates or deletes anything already deployed asks
+`Continue? [y/N]`; `--yes` answers yes, and without a terminal to ask (CI, an agent) the script
+stops.
 `lineage mismatch in state files` here means this folder was deployed to another workspace: use a
 fresh clone or delete `.databricks/bundle/full/`.
 

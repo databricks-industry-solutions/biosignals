@@ -103,18 +103,25 @@ Keep each command on **one line**, and keep deploying from this terminal
 
 ### Path 1: jobs and dashboard
 
+First check and preview:
+
 ```bash
 databricks bundle validate --strict -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id>
 databricks bundle plan -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id>
+```
+
+These change none of your resources (they only add an empty bundle folder in your workspace). On a
+first setup, `plan` lists only things to create (`0 to change, 0 to delete`). If it lists anything
+to change, recreate or delete, stop: an earlier copy is still there. Remove it first
+([Teardown](teardown.md)).
+
+Then deploy and run (SETUP takes 30–60 minutes, then one DAILY day):
+
+```bash
 databricks bundle deploy -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id>
 databricks bundle run ecg12_afib_setup -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id>
 databricks bundle run ecg12_afib_daily -t no_app -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id>
 ```
-
-`validate` and `plan` change none of your resources (they only add an empty bundle folder in your
-workspace). On a first setup, `plan` lists only things to create (`0 to change, 0 to delete`). If it
-lists anything to change, recreate or delete, stop: an earlier copy is still there. Remove it first
-([Teardown](teardown.md)). The `run` lines run SETUP (30–60 minutes) and one DAILY day.
 
 Then publish the dashboard again, with the same profile, so **Ask Genie** works
 ([why](dashboard.md)). The first line prints `<dashboard-id>`:
@@ -152,6 +159,11 @@ the endpoints, start it and allow the dashboard inside it ([every step](architec
 It ends with `Done. App: https://...`. Not a
 workspace admin? Add `--skip-embed-allowlist`; it prints the setting an admin must add.
 `./deploy.sh --help` lists every option.
+
+It shows its plan before it deploys. If the plan would change, recreate or delete anything already
+deployed, it stops and asks `Continue? [y/N]`. On a first setup, answer `n`: an earlier copy is
+still there, so remove it first ([Teardown](teardown.md)). When you redeploy on purpose, read the
+plan, then answer `y` (or rerun with `--yes`).
 
 ## Step 6. Check it worked
 
@@ -200,7 +212,7 @@ fills in may be guesses ([Where to edit](adapt.md#where-to-edit)).
 | App name already taken | Add `--app-name <your-name>` (lowercase, digits, hyphens; at most 30 characters) |
 | **Already deployed**: the schema belongs to another deployment | Your own earlier copy? Remove it first ([Teardown](teardown.md)). Someone else's? Add your own schema **and** endpoint prefix: `--schema <your_schema> --endpoint-prefix <your_prefix>` (Path 2), or `--var schema=<your_schema> --var endpoint_prefix=<your_prefix>` to every command (Path 1) |
 | `lineage mismatch in state files` or `Unable to find dashboard [...]` | Deployed to another workspace before: use a fresh clone, or delete `.databricks/bundle/<target>/` (keep your `variable-overrides.json`) |
-| `This dashboard has been modified remotely ...` | Path 1: add `--force` to `databricks bundle deploy`. Path 2: run `databricks bundle deploy -t full -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id> --force`, then `./deploy.sh`. This drops workspace edits ([keep them](dashboard.md)) |
+| `This dashboard has been modified remotely ...` | Path 1: add `--force` to `databricks bundle deploy`. Path 2: run `databricks bundle deploy -t full -p <profile> --var catalog=<catalog> --var warehouse_id=<warehouse-id> --force`, then `./deploy.sh` (answer `y` when it asks to change what is deployed). This drops workspace edits ([keep them](dashboard.md)) |
 | Ask Genie: `Genie is unavailable due to incompatible SQL expressions ...` | Run DAILY, then publish the dashboard again (step 5) |
 | `workspace_id ... does not match the connected workspace` | Delete the `workspace_id` line of your profile in `~/.databrickscfg` |
 | `... does not support: deployment_history_shadow` | [Update the Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install#update) |

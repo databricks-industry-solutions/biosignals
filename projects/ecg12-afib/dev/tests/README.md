@@ -3,8 +3,10 @@
 Optional `pytest` checks (pytest is a Python test runner) to run on your own computer before you
 deploy.
 
-- **Where they run:** on your computer only, with Python 3.11. Nothing runs them automatically, and
-  they aren't deployed (bundle sync excludes `dev/**`).
+- **Where they run:** on your computer, with Python 3.11, and on every pull request that changes
+  this project, `AGENTS.md` or the agent skill
+  ([`.github/workflows/ecg12-afib-tests.yml`](../../../../.github/workflows/ecg12-afib-tests.yml),
+  the same script, no workspace credentials). They aren't deployed (bundle sync excludes `dev/**`).
 - **What they check:** code logic, from the 12-lead formulas to the dashboard's queries (table below).
 - **What they can't check:** anything in a workspace, such as a Unity Catalog tag policy on a key the
   notebooks write (`GOVERNED_TAG_VALUES` in `conftest.py` lists the values the notebooks may write;

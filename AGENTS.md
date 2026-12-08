@@ -11,8 +11,9 @@ synthetic data only.
   target before deploying (for `full`, after `app/build_from_lockfiles.sh`, and with its own
   settings file in `.databricks/bundle/full/`: the `no_app` one does not apply to it); run one copy
   of the demo per person at a time; ask before anything that creates, changes or removes resources.
-  `deploy.sh` stops when its plan changes, recreates or deletes anything: pass `--yes` only after
-  the user has seen that plan and approved it, never on your own.
+  `deploy.sh` stops when its plan deletes or replaces something, or moves the jobs to another schema
+  or endpoint prefix: pass `--yes` only after the user has seen that plan and approved it, never on
+  your own.
 - **Changing code:** run the project's tests before you redeploy
   (`projects/ecg12-afib/dev/tests/run_tests_python311.sh`), and keep `projects/ecg12-afib/common/`
   and the app's copy in `projects/ecg12-afib/app/src/ecg_demo_react/backend/common/` the same (a

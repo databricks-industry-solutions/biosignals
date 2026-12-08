@@ -33,7 +33,8 @@ def _load_shared_state():
     return module
 
 
-SharedState = _load_shared_state().SharedState
+_SHARED_STATE = _load_shared_state()
+SharedState, RateLimitStoreError = _SHARED_STATE.SharedState, _SHARED_STATE.RateLimitStoreError
 
 N_LEADS, N_SAMPLES = 12, 2500
 
@@ -123,6 +124,19 @@ def test_a_broken_state_file_lets_calls_through_and_is_logged(tmp_path, clock, c
         assert state.ready_within(["arr"], 300) is None
     assert len(caplog.records) == 3 and all(r.exc_info and issubclass(r.exc_info[0], sqlite3.Error)
                                             for r in caplog.records)
+
+
+def test_a_broken_state_file_refuses_when_asked_and_is_logged(tmp_path, clock, caplog):
+    """admit(..., refuse_on_error=True) raises instead of letting the call through, and logs why."""
+    path = tmp_path / "state.sqlite3"
+    state = SharedState(path, clock=clock)
+    for leftover in tmp_path.glob("state.sqlite3*"):
+        leftover.unlink()
+    path.write_bytes(b"not a database" * 100)
+    with caplog.at_level(logging.ERROR), pytest.raises(RateLimitStoreError):
+        state.admit("analyze", "alice", per_caller=10, total=10, window_s=60, refuse_on_error=True)
+    assert [r.getMessage() for r in caplog.records] == [f"rate-limit store {path} failed; refusing the analyze call"]
+    assert caplog.records[0].exc_info and issubclass(caplog.records[0].exc_info[0], sqlite3.Error)
 
 
 # --- routes (router.py, models.py) ---
@@ -260,6 +274,50 @@ def test_analyze_rate_limit_per_user_and_for_all_users(backend, monkeypatch, clo
     # A malformed ECG is a 422 whatever the counts (FastAPI checks the body before the route runs).
     assert backend.client.post("/api/analyze", json={"ecg": []},
                                headers={"X-Forwarded-User": "alice"}).status_code == 422
+
+
+def test_analyze_is_refused_with_503_when_its_rate_limit_cannot_be_checked(backend, caplog, tmp_path):
+    """A failed rate-limit store refuses /api/analyze (503, an Unavailable detail with a message,
+    the error in the log) before any endpoint call; /api/generate is still let through."""
+    from ecg_demo_react.backend.shared_state import SharedState as RouteSharedState
+
+    broken = tmp_path / "broken.sqlite3"
+    backend.client.app.state.shared_state = RouteSharedState(broken)
+    for leftover in tmp_path.glob("broken.sqlite3*"):
+        leftover.unlink()
+    broken.write_bytes(b"not a database" * 100)
+    with caplog.at_level(logging.ERROR):
+        reply = backend.client.post("/api/analyze", json={"ecg": _ecg()})
+    assert reply.status_code == 503, reply.text
+    message = reply.json()["detail"]["message"]
+    assert "cannot check its request limit" in message and "app's logs" in message
+    assert backend.serving.calls == []
+    assert any("refusing the analyze call" in r.getMessage() for r in caplog.records)
+    assert backend.client.post("/api/generate", json={"rhythm": "AFib"}).status_code == 200
+
+
+def test_every_reply_has_the_security_headers_and_frames_only_the_workspace(backend):
+    """X-Content-Type-Options, Referrer-Policy and the Content-Security-Policy on every reply (200,
+    422 and the not-found handler's), with frame-src the workspace's origin from the app's own
+    credentials (the embedded dashboard), or 'none' without them."""
+    from ecg_demo_react.backend.core._factory import content_security_policy
+
+    def headers(path="/api/generate", **kwargs):
+        reply = backend.client.post(path, **kwargs) if path.startswith("/api/") else backend.client.get(path)
+        return reply.status_code, reply.headers
+
+    for status, sent in (headers(json={"rhythm": "AFib"}), headers("/api/analyze", json={"ecg": []}),
+                         headers("/no-such-page")):
+        assert status in (200, 404, 422)
+        assert sent["X-Content-Type-Options"] == "nosniff"
+        assert sent["Referrer-Policy"] == "strict-origin-when-cross-origin"
+        csp = dict(part.split(" ", 1) for part in sent["Content-Security-Policy"].split("; "))
+        assert csp["script-src"] == "'self'" and csp["connect-src"] == "'self'" and csp["frame-src"] == "'none'"
+    backend.client.app.state.workspace_client = SimpleNamespace(
+        config=SimpleNamespace(host="https://workspace.example.org/"))
+    assert "; frame-src https://workspace.example.org; " in headers()[1]["Content-Security-Policy"]
+    assert "frame-src https://workspace.example.org;" in content_security_policy("workspace.example.org")
+    assert "frame-src 'none';" in content_security_policy("")
 
 
 def test_generate_rate_limit_per_user_and_for_all_users(backend, monkeypatch, clock):

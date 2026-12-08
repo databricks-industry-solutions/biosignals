@@ -15,8 +15,8 @@ The jobs reuse the schema, and the new runs join the same run history.
   which grants them again; a plain `bundle deploy -t full` does not.
 - **Same user and target only:** any other deployment finds another owner in the schema and stops
   before writing. To change names or target, do a full teardown (below) first.
-- **Run history:** after this it holds runs of the earlier jobs too, so a later full teardown keeps
-  it and says how to delete it by hand.
+- **Run history:** a later full teardown still deletes it. If it cannot tell that every run is this
+  copy's, it keeps it and prints the command to delete it.
 - **An app added by hand**, outside the bundle, stays. Remove it with
   `databricks apps delete <app-name>`, always with the name: without one, inside the project
   folder, the command removes everything the bundle deployed.
@@ -72,8 +72,8 @@ To delete, run the same command with `--delete` added:
 ./remove-run-history.sh "${VARS[@]}" --delete
 ```
 
-- It deletes the run history only when every run in it came from this copy's SETUP job. Otherwise
-  it keeps it and says why, for example `Kept your run history: other copies may use it`.
+- It deletes the run history only when every run in it is this copy's. Otherwise it keeps it and
+  says why, for example `Kept your run history: other copies may use it`.
 - It then removes the default folder `/Users/<you>/mlflow_experiments/biosignals`, only if that
   folder is left empty.
 - It prints the command to restore the run history (possible for a limited time):

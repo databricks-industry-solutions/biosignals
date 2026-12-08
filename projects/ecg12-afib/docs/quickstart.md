@@ -25,6 +25,8 @@ scores one simulated day. Pick a path (the names match [Deploy](deploy.md)):
   (graphics processing unit); permission to create serving endpoints (and, for Path 2, apps); `CAN_USE`
   on a SQL warehouse; rights to install software on your computer.
 - **Time and cost:** 15–20 minutes, then 30–60 while SETUP runs; billable until step 8.
+- **Who sees the dashboard:** by default every workspace user, with your credentials (`deploy.sh`
+  warns about it): fine for this synthetic demo; before using real data, see [Dashboard](dashboard.md).
 - **One copy at a time:** run one copy of the demo, on one path. To move from Path 1 to Path 2, or to
   change its names, remove it first (step 8), then set it up again.
 
@@ -160,10 +162,11 @@ It ends with `Done. App: https://...`. Not a
 workspace admin? Add `--skip-embed-allowlist`; it prints the setting an admin must add.
 `./deploy.sh --help` lists every option.
 
-It shows its plan before it deploys. If the plan would change, recreate or delete anything already
-deployed, it stops and asks `Continue? [y/N]`. On a first setup, answer `n`: an earlier copy is
-still there, so remove it first ([Teardown](teardown.md)). When you redeploy on purpose, read the
-plan, then answer `y` (or rerun with `--yes`).
+It shows its plan before it deploys. It asks `Continue? [y/N]` only if the plan would delete or
+replace something already deployed, or move the jobs to another schema or endpoint prefix. It
+also asks if it cannot read the deployed settings. On a
+first setup, answer `n`: an earlier copy is still there, so remove it first ([Teardown](teardown.md)).
+When you mean it, read the plan, then answer `y` (in a script, add `--yes`).
 
 ## Step 6. Check it worked
 

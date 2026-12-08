@@ -312,6 +312,8 @@ def test_setup_notebooks_gate_promotes_both_or_neither(spark, monkeypatch):
     # Training and gate runs all land in the one project experiment (the mlflow_experiment parameter).
     assert {run["experiment"] for run in fake.runs.values()} == {TEST_EXPERIMENT} and len(fake.runs) == 3
     assert list(fake.tracking.experiments) == [TEST_EXPERIMENT] and TEST_EXPERIMENT.rpartition("/")[0] in fake.tracking.folders
+    # Every run names this deployment (remove-run-history.sh tells this copy's runs by it).
+    assert all(run["tags"][config.DEPLOYMENT_RUN_TAG] == DEPLOYMENT for run in fake.runs.values())
     assert gate["tags"]["validation_status"] == "valid"
     assert {f"{config.ARR_MODEL_NAME}.holdout_accuracy", f"{config.AFIB_MODEL_NAME}.holdout_n",
             f"{config.AFIB_MODEL_NAME}.holdout_average_precision"} <= {k for k, _, _ in gate["metrics"]}

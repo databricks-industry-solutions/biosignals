@@ -7,8 +7,9 @@ name: ecg12-afib tests
 # contacts a workspace: tests that need a tool the runner lacks (for example the Databricks CLI)
 # skip themselves.
 #
-# The runner needs uv (pinned and hashed in .github/requirements-ci.txt) and a Java runtime for the
-# local Spark tests (pyspark 3.5.3 runs on Java 17).
+# The runner needs uv (astral-sh/setup-uv, pinned version, with its package cache keyed on the
+# test runner's pins, so later runs do not download torch and pyspark again) and a Java runtime for
+# the local Spark tests (pyspark 3.5.3 runs on Java 17).
 
 on:
   pull_request:
@@ -18,8 +19,6 @@ on:
       - "AGENTS.md"
       - ".agents/skills/**"
       - ".claude/skills/**"
-      - ".github/requirements-ci.in"
-      - ".github/requirements-ci.txt"
       - ".github/workflows/ecg12-afib-tests.yml"
 
 permissions:
@@ -47,8 +46,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install uv
-        run: python -m pip install --require-hashes -r .github/requirements-ci.txt
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.2"
+          enable-cache: true
+          cache-dependency-glob: projects/ecg12-afib/dev/tests/run_tests_python311.sh
 
       - name: Run the test suite (dev/tests/run_tests_python311.sh)
         working-directory: projects/ecg12-afib

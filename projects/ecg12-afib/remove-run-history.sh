@@ -15,10 +15,13 @@
 #   - this copy's SETUP job is not deployed (any more): kept; prints how to delete it by hand
 #   - the path is the old shared name, .../biosignals-ecg12-afib (before each copy had its own
 #     experiment, every copy of a user logged there): kept, other copies may use it
-#   - a run in it was not made by this SETUP job: kept. MLflow tags every run started inside a
-#     Databricks job with that job's id (tag mlflow.databricks.jobID,
-#     mlflow/tracking/context/databricks_job_context.py in github.com/mlflow/mlflow); a run with
-#     another id, or with none (started by hand), may be someone else's
+#   - a run in it that is not this copy's: kept. A run is this copy's when this SETUP job made it
+#     (MLflow tags every run started inside a Databricks job with that job's id, tag
+#     mlflow.databricks.jobID, mlflow/tracking/context/databricks_job_context.py in
+#     github.com/mlflow/mlflow), or when it carries this copy's deployment tag
+#     (common/config.py DEPLOYMENT_RUN_TAG, "<workspace id>:<bundle root path>", which an earlier
+#     SETUP job of this copy, destroyed and deployed again, also wrote). The name is no proof: any
+#     copy can point its mlflow_experiment at any name. A run with neither may be someone else's
 #   - no such experiment, or it has no runs: nothing to delete
 # Any other failure (for example no permission) stops the script with Databricks' message, with
 # nothing deleted. After the delete, the experiment's folder is removed too, but only when it is
@@ -83,6 +86,9 @@ cli() {
   databricks "$@" -p "$PROFILE" 2>"$err" || fail "databricks $1 $2 failed. Databricks says: $(cat "$err")"
 }
 profile_arg=$(printf '%q' "$PROFILE")
+# The MLflow run tag with the deployment's identity: common/config.py DEPLOYMENT_RUN_TAG (a test
+# checks they match).
+DEPLOYMENT_TAG="ecg12_afib.deployment_id"
 by_hand="To delete it by hand: open Experiments in the workspace, find this copy's experiment (by default /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>), check that its runs are only this copy's, and delete it there."
 
 # 1. This copy's SETUP job, from the deployment's state.
@@ -95,23 +101,40 @@ if ! job=$(databricks jobs get "$job_id" -p "$PROFILE" -o json 2>"$err"); then
   fail "could not read this copy's SETUP job $job_id. Databricks says: $(cat "$err")"
 fi
 
-# 2. The experiment that job logs to, as deployed.
-experiment=$(jq -r '[.settings.parameters[]? | select(.name == "mlflow_experiment") | .default] | first // empty' <<<"$job")
+# 2. The experiment that job logs to, as deployed, without a leading /Workspace (the same folder;
+# both forms are searched below), and this copy's bundle root path, from its deployment_id
+# parameter "{{workspace.id}}:<bundle root path>" (the workspace id is filled in only when a job
+# runs). The runs' tag is "<workspace id>:<bundle root path>"; an experiment and the jobs that log
+# to it are in one workspace, so the root path is what tells copies apart.
+param() { jq -r --arg name "$1" '[.settings.parameters[]? | select(.name == $name) | .default] | first // empty' <<<"$job"; }
+experiment=$(param mlflow_experiment)
 [[ -n "$experiment" ]] || fail "this copy's SETUP job $job_id has no mlflow_experiment parameter."
+[[ "$experiment" != /Workspace/* ]] || experiment=${experiment#/Workspace}
+deployment=$(param deployment_id)
+root=""
+[[ "$deployment" != "{{workspace.id}}:"?* ]] || root=${deployment#"{{workspace.id}}:"}
 [[ "${experiment##*/}" != "biosignals-ecg12-afib" ]] \
   || keep "other copies may use it ($experiment is the name every copy shared before each copy got its own). $by_hand"
 [[ "$experiment" != *"'"* ]] || keep "its name has a quote in it ($experiment), which this script does not handle. $by_hand"
 
-# 3. Find it (deleted ones are not listed).
-found=$(cli experiments search-experiments --filter "name = '$experiment'" --view-type ACTIVE_ONLY -o json)
-experiment_id=$(jq -r --arg name "$experiment" \
-  '(if type == "array" then . else (.experiments // []) end) | map(select(.name == $name)) | first | .experiment_id // empty' <<<"$found")
+# 3. Find it (deleted ones are not listed), under its name with or without /Workspace.
+experiment_id=""
+for name in "$experiment" "/Workspace$experiment"; do
+  found=$(cli experiments search-experiments --filter "name = '$name'" --view-type ACTIVE_ONLY -o json)
+  experiment_id=$(jq -r --arg name "$name" \
+    '(if type == "array" then . else (.experiments // []) end) | map(select(.name == $name)) | first | .experiment_id // empty' <<<"$found")
+  [[ -z "$experiment_id" ]] || break
+done
 if [[ -z "$experiment_id" ]]; then
   note "No run history to remove: $experiment does not exist (or was already deleted)."
   exit 0
 fi
 
-# 4. Its runs, deleted ones included: every one must come from this copy's SETUP job.
+# 4. Its runs, deleted ones included: every one must be this copy's (this SETUP job's, or tagged
+# with this copy's deployment).
+me=$(cli current-user me -o json | jq -r '.userName // empty')
+[[ -n "$me" ]] || fail "could not read your user name (databricks current-user me)."
+default_folder="/Users/$me/mlflow_experiments/biosignals"
 runs=$(cli experiments search-runs --json "$(jq -cn --arg id "$experiment_id" '{experiment_ids: [$id], run_view_type: "ALL"}')" -o json)
 runs=$(jq -c 'if type == "array" then . else (.runs // []) end' <<<"$runs")
 count=$(jq length <<<"$runs")
@@ -119,18 +142,18 @@ if [[ "$count" -eq 0 ]]; then
   note "No run history to remove: $experiment has no runs. Left as it is."
   exit 0
 fi
-others=$(jq -r --arg job "$job_id" \
-  '[.[] | select(([.data.tags[]? | select(.key == "mlflow.databricks.jobID") | .value] | first) != $job) | .info.run_id] | join(", ")' <<<"$runs")
+others=$(jq -r --arg job "$job_id" --arg root "$root" --arg tag "$DEPLOYMENT_TAG" '
+  def tag($key): [.data.tags[]? | select(.key == $key) | .value] | first;
+  [.[] | select(tag("mlflow.databricks.jobID") != $job
+                and ($root == "" or ((tag($tag) // "") | sub("^[^:]*:"; "")) != $root)) | .info.run_id]
+  | join(", ")' <<<"$runs")
 [[ -z "$others" ]] \
-  || keep "$experiment has runs that this copy's SETUP job ($job_id) did not make: $others. They may be someone else's, or from an earlier copy. $by_hand"
+  || keep "$experiment has runs that are not this copy's: $others. They may be someone else's. If you are sure they are yours, delete it with: databricks experiments delete-experiment $experiment_id -p $profile_arg"
+whose="all this copy's"
 
 folder=${experiment%/*}
-# The one folder this script may remove: the project default's, for the user running it.
-me=$(cli current-user me -o json | jq -r '.userName // empty')
-[[ -n "$me" ]] || fail "could not read your user name (databricks current-user me)."
-default_folder="/Users/$me/mlflow_experiments/biosignals"
 if [[ $DELETE -eq 0 ]]; then
-  echo "Preview: would delete this copy's run history: $experiment (experiment id $experiment_id, $count runs, all made by its SETUP job $job_id), then the folder $default_folder if it holds it and is then empty. Nothing was deleted."
+  echo "Preview: would delete this copy's run history: $experiment (experiment id $experiment_id, $count runs, $whose), then the folder $default_folder if it holds it and is then empty. Nothing was deleted."
   rerun="./remove-run-history.sh -t $(printf '%q' "$TARGET") -p $profile_arg"
   for arg in ${BUNDLE_VARS[@]+"${BUNDLE_VARS[@]}"}; do rerun+=" $(printf '%q' "$arg")"; done
   echo "To delete it, run: $rerun --delete"

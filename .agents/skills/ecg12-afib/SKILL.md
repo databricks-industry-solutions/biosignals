@@ -32,8 +32,9 @@ task, then follow it. Don't copy commands from memory.
    `app/build_from_lockfiles.sh` (the `full` target needs the built `app/.build`), then the same two
    commands with `-t full`. Show the result and get the user's approval. On a first setup the plan
    must list only things to create; if it lists anything to change, recreate or delete, stop: an
-   earlier copy is still there. `deploy.sh` shows its own plan and, when it changes, recreates or
-   deletes anything, asks `Continue? [y/N]` (without a terminal, as for an agent, it stops). Pass
+   earlier copy is still there. `deploy.sh` shows its own plan and, when it deletes or replaces
+   something, or moves the jobs to another schema or endpoint prefix, asks `Continue? [y/N]`
+   (without a terminal, as for an agent, it stops). Pass
    `--yes` only after the user has seen that plan and approved it; never on your own. Ask before
    `bundle deploy`, `deploy.sh`, `bundle run`, `bundle destroy`, `remove-run-history.sh --delete` (it previews
    by default; show that preview first) or any delete: they create, change or remove billable resources, and

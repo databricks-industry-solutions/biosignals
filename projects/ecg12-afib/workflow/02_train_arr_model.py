@@ -90,12 +90,15 @@ dbutils.widgets.text("catalog_name", "", label="UC_catalog_name (required)")
 dbutils.widgets.text("schema_name", config.SCHEMA, label="UC_schema_name")
 dbutils.widgets.text("model_name", config.ARR_MODEL_NAME, label="arr_model_name")
 dbutils.widgets.text(config.MLFLOW_EXPERIMENT_PARAM, "", label="mlflow_experiment (required, set by the job)")
+dbutils.widgets.text(config.DEPLOYMENT_ID_PARAM, "", label="deployment_id (required, set by the job)")
 
 catalog_name, schema_name = config.uc_location(dbutils.widgets.get("catalog_name"),
                                                dbutils.widgets.get("schema_name"))
 full_name = config.uc_name(dbutils.widgets.get("model_name"), catalog_name, schema_name)
 train_table = config.uc_name(config.TRAINING_TABLE, catalog_name, schema_name)
 mlflow_experiment = config.resolve_mlflow_experiment(dbutils.widgets.get(config.MLFLOW_EXPERIMENT_PARAM))
+# Tags every run with this deployment, for remove-run-history.sh (config.DEPLOYMENT_RUN_TAG).
+deployment_tags = config.deployment_run_tags(dbutils.widgets.get(config.DEPLOYMENT_ID_PARAM))
 print(f"model: {full_name} (registers @{config.CHALLENGER_ALIAS}) | data: {train_table} | "
       f"n_leads={N_LEADS} | n_samples={N_SAMPLES} | MLflow experiment: {mlflow_experiment}")
 
@@ -192,7 +195,7 @@ def log_epoch(m):
 
 with mlflow.start_run(run_name=f"{config.ARR_MODEL_NAME}_train") as run:
     mlflow.set_tags({"model_name": full_name, "pipeline_task": "02_train_arr_model",
-                     "registers_alias": config.CHALLENGER_ALIAS, **data_tags})
+                     "registers_alias": config.CHALLENGER_ALIAS, **data_tags, **deployment_tags})
     convs = [m for m in ArrCNN().features if isinstance(m, nn.Conv1d)]
     arch_md, n_params = training.architecture_summary(ArrCNN(), (1, N_LEADS, N_SAMPLES))
     mlflow.log_text(arch_md, "model_architecture.md")     # layer table: output shape + parameters

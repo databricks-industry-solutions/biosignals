@@ -81,7 +81,7 @@ app comes only with the `full` target ([Layout](#layout)).
 |---|---|
 | `databricks.yml` | Bundle `biosignals-ecg12-afib`: variables, targets `no_app` (jobs + dashboard) and `full` (+ the app) |
 | `deploy.sh` | Full install from a laptop, target `full` ([What deploy.sh does](#what-deploysh-does)) |
-| `remove-run-history.sh` | Previews by default; deletes only with `--delete`: one copy's MLflow experiment in a full teardown, only when every run in it came from that copy's SETUP job ([Teardown](teardown.md#full-teardown)) |
+| `remove-run-history.sh` | Previews by default; deletes only with `--delete`: this copy's run history (its MLflow experiment) in a full teardown ([Teardown](teardown.md#full-teardown)) |
 | `resources/` | `ecg12_afib_setup.job.yml`, `ecg12_afib_daily.job.yml` (the jobs), `ecg12_afib.dashboard.yml` (the dashboard) |
 | `workflow/` | Notebooks `00_`–`08_` (below), which import `common` |
 | `common/` | Shared code, single source of truth. `config.py` holds the names, settings and validation thresholds; the other modules hold the signal generator, the training data and loop, evaluation and plots, the synthetic patient record, scoring, Delta writes and the schema-ownership check, the MLflow experiment, and the deployment-path check. Each module's docstring says what it holds |
@@ -149,7 +149,8 @@ A request or response over 1 MiB (mebibyte) is "logged as `null`", and failed re
 12-lead ECG is about 650 KB (kilobytes) of JSON, so every request sends one ECG.
 
 **Patient data.** Each logged request holds the whole ECG, and its response the scores, and anyone
-in `viewer_group` (default `users`) can use the app: fine for this synthetic data. If you adapt the
+in `viewer_group` (default `users`) can use the app, which calls the endpoints with the app's own
+access: fine for this synthetic data. If you adapt the
 project to real data, treat the two payload tables as patient data: limit who can `SELECT` them,
 and narrow `viewer_group`.
 
@@ -213,8 +214,10 @@ unless `--skip-embed-allowlist`, access to the embedding setting step 9 changes.
 #### 3. Validate and plan
 
 Runs `databricks bundle validate --strict -t full`, checks every resolved value, wherever it was
-set, then runs `databricks bundle plan -t full` and prints what the deploy will do. A plan that only
-creates goes on. One that changes, recreates or deletes anything already deployed asks
+set (and warns, without stopping, when `embed_credentials` is `true` and `viewer_group` is `users`:
+[Dashboard](dashboard.md)), then runs `databricks bundle plan -t full` and prints what the deploy will do. A plan that only
+creates, or updates with the jobs' own schema and endpoint prefix, goes on. One that deletes or
+replaces something already deployed, or moves the jobs to another schema or endpoint prefix, asks
 `Continue? [y/N]`; `--yes` answers yes, and without a terminal to ask (CI, an agent) the script
 stops.
 `lineage mismatch in state files` here means this folder was deployed to another workspace: use a

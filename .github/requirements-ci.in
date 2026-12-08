@@ -1,8 +1,7 @@
-# What the CI workflows install (Python 3.11): pyyaml for databricks-ci.yml to parse each
-# databricks.yml, uv for ecg12-afib-tests.yml to run the project's test runner.
+# What databricks-ci.yml installs (Python 3.11): pyyaml, to parse each databricks.yml.
+# (ecg12-afib-tests.yml gets uv from astral-sh/setup-uv.)
 # requirements-ci.txt, with every version pinned and hashed, is generated from this file; from the
 # repository root:
 #   uv pip compile .github/requirements-ci.in --universal --generate-hashes --no-header \
 #     --python-version 3.11 -o .github/requirements-ci.txt
 pyyaml==6.0.3
-uv==0.12.2

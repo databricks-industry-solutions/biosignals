@@ -19,12 +19,15 @@
 #   3. databricks bundle validate --strict -t full (fails when catalog or warehouse_id has no
 #      value), then the resolved values are read and checked (catalog and schema: letters, digits
 #      and underscores; the warehouse id, the endpoint prefix, the MLflow experiment,
-#      embed_credentials, remove_after), with the same check the flags get before step 1,
+#      embed_credentials, remove_after), with the same check the flags get before step 1 (a
+#      warning, not a stop, when embed_credentials is true and viewer_group is users),
 #      then databricks bundle plan -t full (prints what the deploy will create, change or delete;
-#      stops with a hint when the folder's deployment state belongs to another workspace). A plan
-#      that only creates goes on. A plan that changes, recreates or deletes anything already
-#      deployed asks "Continue? [y/N]" (--yes answers yes, for a redeploy you have reviewed), and
-#      without a terminal to ask (CI, an agent) it stops
+#      stops with a hint when the folder's deployment state belongs to another workspace). A first
+#      deploy, or a redeploy that only creates and updates with the same schema and endpoint prefix,
+#      goes on. It asks "Continue? [y/N]" only when the plan recreates or deletes something already
+#      deployed, or when the deployed jobs use another schema or endpoint prefix than the settings
+#      (or the plan does not show theirs): --yes answers yes; without a terminal to ask (CI, an
+#      agent) it stops
 #   4. databricks bundle deploy -t full (creates the jobs, the dashboard and the app; grants the
 #      viewer group CAN_READ on the dashboard and CAN_USE on the app, from databricks.yml)
 #   5. run the SETUP job and wait for it: training data, both models, the validation gate, the two
@@ -48,8 +51,9 @@
 #      other (the later one wins). --skip-embed-allowlist makes no settings call at all and prints
 #      what an admin must add.
 #
-# Re-running is safe: every step updates in place (SETUP retrains and re-gates the models); step 3
-# asks before it changes what is deployed (or give --yes once you have reviewed the plan).
+# Re-running with the same settings updates everything in place without asking (SETUP retrains
+# and re-gates the models); step 3 asks first when a redeploy would delete, recreate or move what
+# is deployed to another schema or endpoint prefix (give --yes once you have reviewed the plan).
 # Remove it as docs/teardown.md describes: check the schema's owner first, remove the run history
 # (remove-run-history.sh) before `databricks bundle destroy -t full ...`, which removes only the
 # jobs, the dashboard and the app.
@@ -74,9 +78,9 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
   --endpoint-prefix PREFIX    serving endpoints PREFIX_arr and PREFIX_afib (default: bio_ecg12);
                               endpoint names are workspace-wide, so use a value no other
                               deployment in the workspace uses
-  --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs
-                              (default: /Users/<you>/mlflow_experiments/biosignals/
-                              biosignals-ecg12-afib-full-<schema>); outlives bundle destroy
+  --mlflow-experiment PATH    MLflow experiment (absolute workspace path) of the SETUP job's runs;
+                              outlives bundle destroy. Default:
+                              /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib-full-<schema>
   --app-name NAME             app name (default: ecg12-demo; app names are workspace-wide)
   --viewer-group GROUP        group that may view the dashboard and use the app (default: users)
   --embed-credentials BOOL    true (default, synthetic data only): dashboard viewers query with the
@@ -88,10 +92,11 @@ Options (bundle variables too, read the same way; otherwise databricks.yml's def
                               so its Ask Genie sees the tables SETUP and DAILY created
   --skip-embed-allowlist      do not change the dashboard-embedding allowlist (not a workspace
                               admin); the script prints the domain an admin must add
-  --yes                       go on without asking when the plan (step 3) changes, recreates or
-                              deletes something already deployed: for a redeploy whose plan you
-                              have reviewed. Without it the script asks "Continue? [y/N]", and
-                              stops when there is no terminal to ask
+  --yes                       answer yes when step 3 asks (it asks only when the plan deletes or
+                              replaces something already deployed, or moves the jobs to another
+                              schema or endpoint prefix; it also asks if it cannot read the
+                              deployed settings). Read the plan first. Without --yes and with no
+                              terminal, the script stops there
   -h, --help                  show this help
 USAGE
 }
@@ -308,6 +313,7 @@ ENDPOINT_PREFIX=$(resolved_var endpoint_prefix)
 MLFLOW_EXPERIMENT=$(resolved_var mlflow_experiment)
 APP_NAME=$(resolved_var app_name)
 EMBED_CREDENTIALS=$(resolved_var embed_credentials)
+VIEWER_GROUP=$(resolved_var viewer_group)
 WAREHOUSE_ID=$(resolved_var warehouse_id)
 REMOVE_AFTER=$(resolved_var remove_after)
 echo "catalog.schema: $CATALOG.$SCHEMA; app: $APP_NAME; MLflow experiment: $MLFLOW_EXPERIMENT"
@@ -316,6 +322,10 @@ echo "catalog.schema: $CATALOG.$SCHEMA; app: $APP_NAME; MLflow experiment: $MLFL
 # is deployed.
 check_values "catalog=$CATALOG" "schema=$SCHEMA" "warehouse_id=$WAREHOUSE_ID" "endpoint_prefix=$ENDPOINT_PREFIX" \
   "mlflow_experiment=$MLFLOW_EXPERIMENT" "embed_credentials=$EMBED_CREDENTIALS" "remove_after=$REMOVE_AFTER" || exit 1
+# The defaults share the dashboard with everyone and run it as the deployer: a warning, not a stop.
+if [[ "$EMBED_CREDENTIALS" == true && "$VIEWER_GROUP" == users ]]; then
+  echo "WARNING: every workspace user can see the dashboard, with your access (viewer_group users, embed_credentials true). Fine for this synthetic demo. Before using real data, set embed_credentials to false and viewer_group to a narrower group (docs/dashboard.md)." >&2
+fi
 # Endpoint names from the single source of truth, common/config.py: <prefix>_arr / <prefix>_afib.
 endpoints=$(python3 -c 'import sys; sys.path.insert(0, "."); from common import config
 print(*config.endpoint_names(sys.argv[1]))' "$ENDPOINT_PREFIX")
@@ -340,13 +350,32 @@ jq -e 'type == "object" and (if has("plan") then (.plan | type) == "object" else
 plan_lines=$(jq -r '(.plan // {}) | to_entries[] | select((.value.action // "") as $a | $a != "skip" and $a != "")
   | "  \(.value.action) \(.key | sub("^resources\\."; ""))"' <<<"$plan") \
   || hint "could not read the plan from databricks bundle plan -o json: $plan"
-not_creates=$(jq '[(.plan // {})[] | select((.action // "") as $a | ["create", "skip", ""] | index($a) | not)
-  | select(.action != "delete" or ((.gone // false) or (.state_only // false) | not))] | length' <<<"$plan")
+# When to ask before deploying: (a) the plan recreates or deletes something already deployed;
+# (b) it updates a job whose deployed schema_name or endpoint_prefix parameter (the plan's
+# remote_state, the job as the workspace has it: JobSettings, bundle/direct/dresources/job.go) is
+# not the setting's, which would move another copy's jobs to these settings, or that the plan
+# does not show (asked rather than guessed). Creates and same-settings updates go on.
+removals=$(jq -r '[(.plan // {}) | to_entries[] | select(.value.action == "recreate" or (.value.action == "delete"
+  and ((.value.gone // false) or (.value.state_only // false) | not))) | "\(.value.action) \(.key | sub("^resources\\."; ""))"]
+  | join(", ")' <<<"$plan")
+moves=$(jq -r --arg schema "$SCHEMA" --arg prefix "$ENDPOINT_PREFIX" '[(.plan // {}) | to_entries[]
+  | (.key | sub("^resources\\."; "")) as $name
+  | select(($name | startswith("jobs.")) and ((.value.action // "") as $a | ["update", "update_id", "resize"] | index($a)))
+  | ((.value.remote_state.parameters // []) | map({(.name): .default}) | add // {}) as $deployed
+  | if ($deployed | has("schema_name") | not) then "\($name): could not read its current schema"
+    elif $deployed.schema_name != $schema then "\($name): schema \($deployed.schema_name) -> \($schema)"
+    # SETUP takes endpoint_prefix (DAILY does not): its absence there is unreadable, not a match.
+    elif $name == "jobs.ecg12_afib_setup" and ($deployed | has("endpoint_prefix") | not)
+      then "\($name): could not read its current endpoint prefix"
+    elif ($deployed | has("endpoint_prefix")) and $deployed.endpoint_prefix != $prefix
+      then "\($name): endpoint prefix \($deployed.endpoint_prefix) -> \($prefix)"
+    else empty end] | join("; ")' <<<"$plan")
 echo "Plan (what step 4 will do; unchanged resources not listed):"
 echo "${plan_lines:-  nothing to create, change or delete}"
-if [[ "$not_creates" -gt 0 ]]; then
-  echo "The plan changes, recreates or deletes $not_creates resource(s) already deployed from this folder (above)."
-  echo "On a first setup this means an earlier copy is still deployed: stop, and remove it first (docs/teardown.md)."
+if [[ -n "$removals" || -n "$moves" ]]; then
+  [[ -z "$removals" ]] || echo "The plan deletes or replaces something already deployed: $removals."
+  [[ -z "$moves" ]] || echo "The plan changes the settings of jobs already deployed ($moves). If they belong to another copy, that copy stops working."
+  echo "On a first setup, an earlier copy is still deployed: answer n and remove it first (docs/teardown.md)."
   if [[ $ASSUME_YES -eq 1 ]]; then
     echo "--yes given: going on."
   elif [[ -t 0 ]]; then
@@ -354,7 +383,7 @@ if [[ "$not_creates" -gt 0 ]]; then
     read -r -p "Continue? [y/N] " answer || true
     [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]] || fail "stopped before deploying: nothing was changed."
   else
-    fail "the plan changes, recreates or deletes resources already deployed, and there is no terminal to ask. Review the plan above; to redeploy on purpose, rerun with --yes. Nothing was changed."
+    fail "this deploy needs a yes (above), and there is no terminal to ask. Review the plan; to go on, rerun with --yes. Nothing was changed."
   fi
 fi
 

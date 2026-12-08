@@ -166,9 +166,10 @@ def classify(served_entity: str, build_log: str | None,
     is standard (it wins over the express signals, on the assumption that express which falls back
     may already have written an express build-log line), a completed preparation is express, one
     that started and has not finished is unknown. A completion counts only at or after the latest
-    start of its kind (``_finished``): an earlier attempt's does not finish a later start. With no build in the events, the build log's
-    "prepared ahead of time by express deployment" line is express (an environment prepared earlier
-    and reused); "is preparing" is not finished, so unknown."""
+    start of its kind (``_finished``): an earlier attempt's does not finish a later start. With no
+    build in the events, the build log's "prepared ahead of time by express deployment" line is
+    express (an environment prepared earlier and reused); "is preparing" is not finished, so
+    unknown."""
     def unknown(reason, line=None):
         return DeploymentPath(UNKNOWN, f"{served_entity}: UNKNOWN deployment path ({line or reason})", reason)
 

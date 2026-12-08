@@ -94,9 +94,12 @@ from common.ecg_signal_gen import N_SAMPLES, derive_afib_truth, derive_arr_flag
 dbutils.widgets.text("catalog_name", "", label="UC_catalog_name (required)")
 dbutils.widgets.text("schema_name", config.SCHEMA, label="UC_schema_name")
 dbutils.widgets.text(config.MLFLOW_EXPERIMENT_PARAM, "", label="mlflow_experiment (required, set by the job)")
+dbutils.widgets.text(config.DEPLOYMENT_ID_PARAM, "", label="deployment_id (required, set by the job)")
 catalog_name, schema_name = config.uc_location(dbutils.widgets.get("catalog_name"),
                                                dbutils.widgets.get("schema_name"))
 mlflow_experiment = config.resolve_mlflow_experiment(dbutils.widgets.get(config.MLFLOW_EXPERIMENT_PARAM))
+# Tags every run with this deployment, for remove-run-history.sh (config.DEPLOYMENT_RUN_TAG).
+deployment_tags = config.deployment_run_tags(dbutils.widgets.get(config.DEPLOYMENT_ID_PARAM))
 
 # Per model: binary truth from the rhythm label, model output -> result columns, the
 # positive-class score, the call each model makes in production (07_ / 08_ / the app) and its
@@ -272,7 +275,8 @@ def rechecked(resolved):
 
 
 with mlflow.start_run(run_name="validate_and_promote") as gate_run:
-    mlflow.set_tags({"pipeline_task": "04_validate_and_promote", "validation_status": validation_status(passed)})
+    mlflow.set_tags({"pipeline_task": "04_validate_and_promote", "validation_status": validation_status(passed),
+                     **deployment_tags})
     for model_name, (metrics, failures) in results.items():
         resolved, table, version, champion = challengers[model_name]
         mlflow.log_params({f"{model_name}.candidate_version": resolved.version,

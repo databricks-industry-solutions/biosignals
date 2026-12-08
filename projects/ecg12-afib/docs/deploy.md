@@ -87,9 +87,10 @@ cd "$(git rev-parse --show-toplevel)/projects/ecg12-afib"
 ```
 
 It builds the app, shows its plan, deploys everything, runs SETUP, and stops at the first step
-that fails ([What deploy.sh does](architecture.md#what-deploysh-does)). If the plan would change,
-recreate or delete anything already deployed, it stops and asks `Continue? [y/N]`; without a
-terminal to ask, it stops. On a first setup that means an earlier copy is still there: answer `n`
+that fails ([What deploy.sh does](architecture.md#what-deploysh-does)). If the plan would delete
+or replace something already deployed, or move the jobs to another schema or endpoint prefix, it
+asks `Continue? [y/N]`; without a terminal to ask, it stops (add `--yes` once you have read the
+plan). On a first setup that means an earlier copy is still there: answer `n`
 and remove it first ([Teardown](teardown.md)). To review the plan before running the script, run
 these yourself first:
 
@@ -108,8 +109,7 @@ databricks bundle plan -t full -p <profile>
 - **Embedding allowlist:** needs a workspace admin; `--skip-embed-allowlist` skips it and prints the
   domain for an admin to add (Settings > Security > Embed dashboards;
   [Manage dashboard and Genie Agent embedding](https://docs.databricks.com/aws/en/ai-bi/admin/embed)).
-- **Re-running is safe:** every step updates in place. A redeploy changes what is deployed, so the
-  script asks first: read the plan, then answer `y`, or add `--yes` once you have reviewed it.
+- **Re-running with the same settings** updates everything in place, without a question.
 
 **Without `deploy.sh`:** after the five commands above, the same steps by hand:
 

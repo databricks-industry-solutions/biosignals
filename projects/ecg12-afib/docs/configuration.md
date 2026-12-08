@@ -14,7 +14,7 @@ command, export `BUNDLE_VAR_<name>`, or set them once in a file (below). How to 
 | `endpoint_prefix` | no | `bio_ecg12` | Prefix of the two serving endpoints, `<endpoint_prefix>_arr` and `<endpoint_prefix>_afib` (letters, digits, `_`, `-`; SETUP job: `endpoint_prefix`; app: `ECG_DEMO_REACT_ENDPOINT_PREFIX`). Endpoint names are workspace-wide: use a value no other deployment in your workspace uses |
 | `mlflow_experiment` | no | `/Users/<deployer>/mlflow_experiments/biosignals/biosignals-ecg12-afib-<target>-<schema>` | MLflow experiment (absolute workspace path) of every SETUP-job run: training (`02_`, `03_`) and the validation gate (`04_`) (SETUP job: `mlflow_experiment`). Outlives `bundle destroy`; [Where the MLflow runs go](#where-the-mlflow-runs-go) |
 | `app_name` | no | `ecg12-demo` | Name of the Databricks App (`full` target). Lowercase letters, digits and hyphens, at most 30 characters. Override it if that name is already taken in your workspace (app names are workspace-wide). Changing it on a deployed `full` target deletes the old app and creates a new one, with a new address ([Redeploying after a change](adapt.md#redeploying-after-a-change)) |
-| `viewer_group` | no | `users` | Group granted `CAN_READ` on the dashboard and `CAN_USE` on the app |
+| `viewer_group` | no | `users` | Group granted `CAN_READ` on the dashboard and `CAN_USE` on the app. Its members use the app with the app's own access, not their own. The default is every workspace user: fine for this synthetic demo, and `deploy.sh` warns about it. **In a shared workspace or with real data, set a narrower group** ([Dashboard](dashboard.md)) |
 | `embed_credentials` | no | `true` | `true`: the published dashboard runs every viewer's queries with the deploying identity's credentials (fine for this synthetic data only). **Set `false` if you adapt the project to real data**, and grant the viewers access ([Dashboard](dashboard.md)) |
 | `remove_after` | no | empty | Expiry date `YYYY-MM-DD`, set on both jobs and both serving endpoints as the tag `removeAfter`; [Expiry tag](#expiry-tag-removeafter) |
 
@@ -114,10 +114,18 @@ experiment per copy**, the `mlflow_experiment` variable. Its default,
 `/Users/${workspace.current_user.userName}/mlflow_experiments/biosignals/biosignals-ecg12-afib-${bundle.target}-${var.schema}`
 (for example `.../biosignals-ecg12-afib-no_app-biosignals`), needs no edit in any workspace. SETUP
 creates it if missing; `bundle destroy` leaves it, with its run history; a
-[full teardown](teardown.md#full-teardown) deletes it. A copy deployed before this default
-existed keeps logging to the old shared `.../biosignals-ecg12-afib`. Deploying it again starts a new,
-empty run history at the new name, and the old history stays where it is, untouched. A
-`mlflow_experiment` you set yourself stays as you set it.
+[full teardown](teardown.md#full-teardown) deletes it. A `mlflow_experiment` you set yourself
+stays as you set it.
+
+**Copies deployed before this default** logged to the old shared
+`/Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib`. Deploying one again starts a new,
+empty run history; the old one stays. When none of your copies needs it any more, delete it by
+hand (the first line prints its id):
+
+```bash
+databricks experiments get-by-name /Users/<you>/mlflow_experiments/biosignals/biosignals-ecg12-afib -p <profile> -o json | jq -r .experiment.experiment_id
+databricks experiments delete-experiment <experiment-id> -p <profile>
+```
 
 To share one experiment with your team, point the variable elsewhere: `--var mlflow_experiment=/Shared/<folder>/<name>`, `deploy.sh --mlflow-experiment <path>`,
 or `"mlflow_experiment"` in `variable-overrides.json`. The path must be inside a folder, which SETUP

@@ -50,7 +50,7 @@ preinstalled with databricks-sdk (6.33.5 in AI v6 and environment 6); no noteboo
 |---|---|---|---|
 | [`apx`](https://github.com/databricks-solutions/apx) | 0.3.8 (UI build entrypoint from commit `50073e5`) | Builds the app's UI and Python wheel (`app/build_from_lockfiles.sh`, `deploy.sh`) | Databricks License |
 | [`bun`](https://github.com/oven-sh/bun) | managed by apx, not pinned | Installs the locked UI packages and runs the UI build | MIT; the binary statically links LGPL-2 JavaScriptCore and LGPL-2.1 tinycc |
-| [`uv`](https://github.com/astral-sh/uv) | not pinned locally; 0.12.2 in the test check on pull requests (`.github/requirements-ci.txt`) | Locked Python installs and the test environment (build and test scripts) | MIT OR Apache-2.0 |
+| [`uv`](https://github.com/astral-sh/uv) | not pinned locally; 0.12.2 in the test check on pull requests (`.github/workflows/ecg12-afib-tests.yml`) | Locked Python installs and the test environment (build and test scripts) | MIT OR Apache-2.0 |
 | [`hatchling`](https://github.com/pypa/hatch) | not pinned | Python wheel build backend (`app/pyproject.toml`) | MIT |
 | [`uv-dynamic-versioning`](https://github.com/ninoseki/uv-dynamic-versioning) | >=0.7.0, not locked | Wheel version from git (`app/pyproject.toml`) | MIT |
 | [`vite`](https://github.com/vitejs/vite) | 8.3.5 | Bundles the React UI | MIT |

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from ..._metadata import api_prefix, app_name, dist_dir
 from ._base import LifespanDependency
@@ -29,6 +30,39 @@ async def _request_validation_error(request: Request, exc: RequestValidationErro
         detail.append({"loc": ["body"], "type": "too_many_errors",
                        "msg": f"and {len(errors) - MAX_VALIDATION_ERRORS} more errors"})
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
+
+
+# --- Security headers ---
+
+
+def content_security_policy(workspace_host: str | None) -> str:
+    """The app's Content-Security-Policy. Scripts, styles, fonts and API calls come from the app
+    itself; images also as data: URLs (the page's icon); frames only from the workspace the app
+    runs in (the embedded AI/BI dashboard, ui/routes/index.tsx), else none. style-src also allows
+    inline styles, a safe subset: blocking them can break the layout (style attributes and
+    <style> elements the UI's components may write), and styles cannot run scripts."""
+    origin = "'none'"
+    if workspace_host:
+        parts = urlsplit(workspace_host if "//" in workspace_host else f"https://{workspace_host}")
+        if parts.netloc:
+            origin = f"{parts.scheme}://{parts.netloc}"
+    return "; ".join((
+        "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:",
+        "font-src 'self'", "connect-src 'self'", f"frame-src {origin}",
+        "object-src 'none'", "base-uri 'self'", "form-action 'self'",
+    ))
+
+
+async def _security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Adds X-Content-Type-Options, Referrer-Policy and the Content-Security-Policy to every reply.
+    The workspace host is the app's own credentials' (the WorkspaceClient the lifespan creates;
+    none before it has, so no frames)."""
+    response = await call_next(request)
+    client = getattr(request.app.state, "workspace_client", None)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Content-Security-Policy", content_security_policy(client.config.host if client else None))
+    return response
 
 
 # --- Lifespan ---
@@ -84,6 +118,7 @@ def create_app(
 
     app = FastAPI(title=app_name, lifespan=_composed_lifespan,
                   exception_handlers={RequestValidationError: _request_validation_error})
+    app.middleware("http")(_security_headers)
 
     api_router: APIRouter = create_router()
     for dep in all_deps:
